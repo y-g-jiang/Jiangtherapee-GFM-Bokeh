@@ -77,6 +77,14 @@ class GpuParity(unittest.TestCase):
             for a,b in zip(gpu.matte(*args),plates.matte(*args)):
                 np.testing.assert_allclose(a,b,atol=6.e-6)
 
+    def test_separation_keeps_cached_donors_immutable(self):
+        args=(self.image,self.alpha,self.image[::-1]*2,self.image[:,::-1].copy(),
+              self.image*.04-.002)
+        original=[x.copy() for x in args]
+        for a,b in zip(gpu.separate(*args),plates.separate(*args)):
+            np.testing.assert_allclose(a,b,atol=5.e-6)
+        for x,y in zip(original,args):np.testing.assert_array_equal(x,y)
+
     def test_covariance_on_border_and_partially_filled_tiles(self):
         a,b=self.alpha,self.image
         mask=self.depth>.3

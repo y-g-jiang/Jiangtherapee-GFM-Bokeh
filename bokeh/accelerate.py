@@ -298,8 +298,8 @@ def matte(rgb,alpha,hidden,valid,camera=False):
     top=max_pool2d(a[None],5,stride=1,padding=2)[0]
     bottom=-max_pool2d(-a[None],5,stride=1,padding=2)[0]
     rear=_ramp(top,.18,.015)
-    core=_ramp(bottom,.65,.98)
-    if not (rear.any() & core.any()):return alpha.clip(0,1),rgb
+    core=_ramp(a,.85,.99)
+    if not (rear.any() & core.any()):return alpha.clip(0,1),rgb,rgb
     image=_rgb(rgb)
     bg=_extend(image,rear)
     if hidden is not None:
@@ -314,14 +314,37 @@ def matte(rgb,alpha,hidden,valid,camera=False):
     slope=fore-bg
     size=slope.square().sum(0)
     reg=.0003+.012*(bg+fore).square().sum(0)
-    del fore,core
+    del core
     diff=image-bg
-    apparent=((diff*slope).sum(0)+reg*a)/(size+reg)
+    apparent=(((diff*slope).sum(0)+reg*a)/(size+reg)).clamp_(0,1)
     residual=(diff-slope*apparent).square().sum(0)
     w=(size/(size+reg))*(reg/(reg+residual))
     band=_ramp(top,.025,.84)*_ramp(bottom,.97,.35)
-    est=a+w*band*(apparent.clamp(0,1)-a)
+    est=a+w*band*(apparent-a)
     est.add_(_ramp(est,.985,1.)*(1.-est))
     signal=torch.sqrt(diff.square().sum(0)/(size+reg))
     est.mul_(torch.maximum(_ramp(top,.007,.115),_ramp(signal,.015,.105)))
-    return est.cpu().numpy(),_cpu(bg)
+    return est.cpu().numpy(),_cpu(bg),_cpu(fore)
+
+
+def separate(rgb,coverage,fore,bg,cov):
+    """GPU version of the constrained radiance projection in plates.py."""
+    import torch
+    from torch.nn.functional import avg_pool2d
+    a=_tensor(coverage)[...,None]
+    b=1.-a
+    obs=(_tensor(rgb)+_tensor(cov)).clamp_min_(0)
+    f,g=_tensor(fore),_tensor(bg)
+    weak=_ramp(a[...,0],.5,.18)
+    seen=obs-g
+    error=(seen-a*(f-g)).square().sum(2)
+    energy=avg_pool2d(torch.stack((error,seen.square().sum(2)))*weak,9,1,4)
+    distrust=weak*(energy[0]/energy[1].clamp_min(1.e-15)).clamp_(0.,1.)
+    del seen,error,energy,weak
+    f.addcmul_(distrust[...,None],g-f)
+    delta=(obs-a*f-b*g)/(a*a+b*b)
+    f.addcmul_(a,delta)
+    g.addcmul_(b,delta)
+    front=torch.where(g<0,obs/a.clamp_min(1.e-12),f.clamp_min(0))
+    rear=torch.where(f<0,obs/b.clamp_min(1.e-12),g.clamp_min(0))
+    return front.cpu().numpy(),rear.cpu().numpy()

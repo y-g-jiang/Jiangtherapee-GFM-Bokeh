@@ -6,7 +6,7 @@ from .optics import Settings,DEFAULT_LENS
 from .transport import Transport,Stats,edge_terms
 from . import accelerate
 from .scene import size,resize
-from .plates import matte,ramp,extend
+from .plates import matte,ramp,extend,separate
 from .visibility import blur
 from .lights import rear_sheet
 from .refocus import local_step
@@ -17,12 +17,29 @@ def _planes(q,alpha,bank):
     ok=alpha>1.e-3
     if not ok.any():return []
     val=q[ok]
-    low,hi=np.percentile(val,[.35,99.65])
+    # Boolean indexing above gives us a private array for in-place selection.
+    candidates=np.percentile(val,np.linspace(.35,99.65,257),overwrite_input=True)
+    low,hi=candidates[[0,-1]]
     px=abs(bank.pair(1)[1]-bank.pair(0)[1])
-    n=min(6 if bank.preview else 12,max(1,int((hi-low)*px/(2.2 if bank.preview else 1.7))+1))
-    if n==1:return [(float(np.median(val)),None)]
-    nodes=np.percentile(val,np.linspace(.35,99.65,n))
-    if low<bank.s.focus<hi:nodes=np.append(nodes,bank.s.focus)
+    # Interpolating a sharp image and a wide blur retains a sharp ghost.
+    # Bound gaps in signed blur radius, not in population quantiles.
+    # asinh is linear around focus, logarithmic for the broadest discs.
+    step=2.2 if bank.preview else 1.7
+    if (hi-low)*px<step:return [(float(candidates[128]),None)]
+    focus=bank.s.focus
+    scale=4*step
+    stride=64 if bank.preview else 32
+    nodes=candidates[::stride]
+    if low<focus<hi:nodes=np.append(nodes,focus)
+    radii=np.arcsinh((candidates-focus)*px/scale)
+    # Refine the worst represented populated interval first. This avoids
+    # wasting PSF evaluations in entirely empty gaps between two surfaces.
+    for _ in range((12 if bank.preview else 22)-len(nodes)):
+        samples=np.arcsinh((nodes-focus)*px/scale)
+        error=abs(radii[:,None]-samples).min(1)
+        i=error.argmax()
+        if error[i]*scale<step:break
+        nodes=np.append(nodes,candidates[i])
     nodes=np.unique(np.round(nodes,5))
     if len(nodes)==1:return [(float(nodes[0]),None)]
     return [(float(z),(nodes[j-1] if j else None,nodes[j+1] if j<len(nodes)-1 else None))
@@ -201,7 +218,7 @@ def render(image,scene,s,limit=0,progress=lambda _:None,camera=False,*,diagnosti
     # Pipeline owns a single preview cache and immutable clipping evidence.
     if (cache and cache['scene'] is scene and cache['source'] is source
             and cache['key']==(wh,camera,clipping is not None)):
-        rgb,alpha,bg,zn,zb=cache['plates']
+        rgb,alpha,bg,zn,zb,fore_prior=cache['plates']
         if clipping is not None:clipping.near,clipping.rear=cache['loss']
     else:
         rgb=resize(source,wh)
@@ -209,14 +226,14 @@ def render(image,scene,s,limit=0,progress=lambda _:None,camera=False,*,diagnosti
         a=resize(A[:,:,4],wh).clip(0,1)
         valid=resize(B[:,:,4],wh)
         hidden=resize(B[:,:,:3],wh)/np.maximum(valid[...,None],1.e-5)
-        alpha,bg=accelerate.dispatch(bank,accelerate.matte,matte,rgb,a,hidden,valid,camera)
-        if clipping is not None:clipping.split(a)
+        alpha,bg,fore_prior=accelerate.dispatch(bank,accelerate.matte,matte,rgb,a,hidden,valid,camera)
+        if clipping is not None:clipping.split(alpha)
         del a,hidden,valid
         zn=_depth(A,wh)
         zb=_depth(B,wh)
         if cache is not None:
             cache.update(scene=scene,source=source,key=(wh,camera,clipping is not None),
-                         plates=(rgb,alpha,bg,zn,zb),
+                         plates=(rgb,alpha,bg,zn,zb,fore_prior),
                          loss=(clipping.near,clipping.rear) if clipping is not None else None)
     if s.register:
         from .evidence import register
@@ -229,13 +246,9 @@ def render(image,scene,s,limit=0,progress=lambda _:None,camera=False,*,diagnosti
     progress('计算前后层共同可见的光线')
     As,c_src,c_dst=edge_terms(alpha,bg,zn,zb,bank)
     if diagnostic is not None:diagnostic('visibility',alpha,As,c_src,c_dst)
-    # The photographed layer already contains the *source* pupil covariance.
-    # Remove it before relative transfer. Convert back to a straight color only
-    # where the visible support is adequate.
-    fore=rgb-(1-As[...,None])*bg+c_src
-    limit_f=max(float(rgb.max()),1.)
-    fore=np.clip(fore/np.maximum(As[...,None],.012),0.,limit_f)
-    del c_src
+    # Solve jointly in observed linear light, before either PSF transfer.
+    fore,bg=accelerate.dispatch(bank,accelerate.separate,separate,rgb,As,fore_prior,bg,c_src)
+    del c_src,fore_prior
     # Use an extended rear layer where a foreground can move away.
     planes=_planes(zb,1-alpha,bank)
     if planes:

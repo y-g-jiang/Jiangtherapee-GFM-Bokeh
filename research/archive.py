@@ -12,6 +12,9 @@ from bokeh.render import render,Settings
 from bokeh.sharp_scene import predict
 
 
+LAYER_VERSION='local-visibility-1'
+
+
 def load(base,key):
     if key.startswith(('fresh','test-','train-','validation-')):
         d=base/('holdout' if key.startswith('fresh') else 'paired')/key
@@ -53,14 +56,15 @@ def run(base,key,out,only,limit=0,align=False,tag="",register=False):
     state=path/'scene.json'
     def write(name,x):
         cv2.imwrite(str(path/(name+'.png')),encode(x)[:,:,::-1])
-    if not state.exists() or not cache.exists() or json.loads(state.read_text())['sha']!=digest:
+    m=json.loads(state.read_text()) if state.exists() else {}
+    if not cache.exists() or m.get('sha')!=digest or m.get('layers')!=LAYER_VERSION:
         scene=build(predict(display,35.047619,print),display,35.047619,anchor=anchor)
         np.save(cache,scene.layers)
-        state.write_text(json.dumps(dict(sha=digest,split=scene.split,z=z,focus_est=scene.focus,anchor=anchor)))
+        state.write_text(json.dumps(dict(sha=digest,layers=LAYER_VERSION,split=scene.split,
+                                         z=z,focus_est=scene.focus,anchor=anchor)))
         write('input',a)
         write('truth',b)
     else:
-        m=json.loads(state.read_text())
         scene=Scene(np.load(cache,mmap_mode='r'),m['split'],anchor,35.047619)
     print(key,'loaded',round(time.perf_counter()-start,2),'z',z,'est',1/scene.focus,flush=True)
     if only:return
