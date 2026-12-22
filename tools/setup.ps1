@@ -1,0 +1,65 @@
+param([switch]$CPU,[switch]$DownloadResearchModel)
+$ErrorActionPreference="Stop"
+Set-Location (Split-Path -Parent $PSScriptRoot)
+$root=(Get-Location).Path
+$homePath=Join-Path $root ".runtime"
+New-Item -ItemType Directory -Force -Path $homePath,"$homePath\tmp","$homePath\pip" | Out-Null
+$env:TMP="$homePath\tmp"
+$env:TEMP=$env:TMP
+$env:PIP_CACHE_DIR="$homePath\pip"
+$env:PYTHONDONTWRITEBYTECODE="1"
+$env:GIT_TERMINAL_PROMPT="0"
+function Invoke-Checked {
+    param([string]$Bin,[string[]]$ArgumentList)
+    & $Bin @ArgumentList
+    if($LASTEXITCODE -ne 0){throw "Failed running $Bin"}
+}
+function Install-Repository {
+    param([string]$Project,[string]$Folder,[string]$Sha)
+    $p=Join-Path $homePath $Folder
+    if (-not (Test-Path "$p\.git")) {
+        Invoke-Checked git @('init',$p)
+        Invoke-Checked git @('-C',$p,'remote','add','origin',"https://github.com/$Project.git")
+    }
+    $installed=git -C $p rev-parse --verify -q HEAD
+    if($installed -ne $Sha) {
+        Invoke-Checked git @('-C',$p,'fetch','--depth=1','origin',$Sha)
+        Invoke-Checked git @('-C',$p,'checkout','--detach',$Sha)
+    }
+    if((git -C $p rev-parse HEAD) -ne $Sha){throw "Unexpected version of $Project"}
+}
+Get-Command git,node | Out-Null
+if (-not (Test-Path ".venv\Scripts\python.exe")){
+    $runtime=$null
+    $installedVersions=(@(& py --list) -join ' ')
+    foreach ($version in '-3.11','-3.10'){
+        if ($installedVersions -notmatch ('-(?:V:)?' + [regex]::Escape($version.Substring(1)) + '\b')) {continue}
+        & py $version -B -c 'import sys'
+        if ($LASTEXITCODE -eq 0) { $runtime=$version; break }
+    }
+    if (-not $runtime){throw "Install 64-bit CPython 3.11 or 3.10 and the Python launcher"}
+    Invoke-Checked py @($runtime,'-m','venv','.venv')
+}
+$python="$root\.venv\Scripts\python.exe"
+$torch=if ($CPU){"cpu"}else{"cu124"}
+Invoke-Checked $python @('-m','pip','install','--index-url',"https://download.pytorch.org/whl/$torch",'torch==2.6.0','torchvision==0.21.0')
+Invoke-Checked $python @('-m','pip','install','-r','requirements.txt')
+Install-Repository "anvcor/lens-bench" "lens-bench" "e680eb120bc1a343a45c5dd838adaca3091b756b"
+Install-Repository "apple/ml-sharp" "ml-sharp" "aed6527499ef91cba3b54c18d49a870f25947190"
+$weights="$homePath\sharp.pt"
+if (-not (Test-Path $weights)){
+    if(-not $DownloadResearchModel){
+        Write-Host "Read the Apple research model terms at https://github.com/apple/ml-sharp/blob/main/LICENSE_MODEL"
+        if((Read-Host "Download the research model for local use? [y/N]") -ne "y"){throw "Model download skipped"}
+    }
+    Invoke-Checked curl.exe @('-fL','--retry','3','-o',"$weights.part",'https://ml-site.cdn-apple.com/models/sharp/sharp_2572gikvuh.pt')
+    Move-Item -LiteralPath "$weights.part" -Destination $weights
+}
+if ((Get-FileHash $weights -Algorithm SHA256).Hash -ne '94211A75198C47F61FCA7D739BA08A215418D8D398D48FDDF023BACCC24F073D'){throw "Model digest mismatch"}
+$env:NUMBA_CACHE_DIR="$homePath\cache\numba"
+$env:HF_HOME="$homePath\cache\hf"
+$env:TORCH_HOME="$homePath\cache\torch"
+Invoke-Checked $python @('-m','unittest','discover','-s','tests')
+Invoke-Checked $python @('tools\smoke.py')
+Invoke-Checked "$env:SystemRoot\Microsoft.NET\Framework64\v4.0.30319\csc.exe" @('/nologo','/target:winexe','/r:System.Windows.Forms.dll','/out:Jiangtherapee-Bokeh-Lab.exe','tools\Launcher.cs')
+Write-Host 'Ready. Open Jiangtherapee-Bokeh-Lab.exe.'
