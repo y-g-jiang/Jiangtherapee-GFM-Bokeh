@@ -24,6 +24,7 @@ class Stats:
     extrapolated:bool=False
     edge_samples:int=0
     emitters:int=0
+    recovered_pixels:int=0
     bridged:int=0
     guarded:int=0
     joint:int=0
@@ -32,6 +33,7 @@ class Stats:
     scale:float=1.
     votes:int=0
     agreement:float=0.
+    backend:str="CPU"
 
 
 def _rot(k,theta):
@@ -56,13 +58,17 @@ def _sampled(prof,field,z1,z2,angle,pitch,n):
 
 
 class Transport:
-    def __init__(self,settings,wh,preview=False):
+    def __init__(self,settings,wh,preview=False,*,native_wh=None):
         s=settings
         self.s=s
         self.wh=wh
         self.preview=preview
         self.stats=Stats()
+        self.gpu=False
         self.diag=math.hypot(*wh)
+        # Upper restoration limits refer to the captured sample grid. The
+        # optical kernels themselves still live at the current render size.
+        self.render_scale=self.diag/math.hypot(*(native_wh or wh))
         self.pitch=math.hypot(36,24)/self.diag
         self.limit=max(10,min(245,round(.075*self.diag)))
         self.tab=None
@@ -144,7 +150,10 @@ class Transport:
         self._pupils[key]=fam
         return fam
 
-    def target(self,q,field,theta):
+    def forward(self,q,field,theta):
+        return self.target(q,field,theta,seed=False)[0]
+
+    def target(self,q,field,theta,seed=True):
         src,dst=self.pair(q)
         if max(abs(src),abs(dst))>self.limit:self.stats.capped+=1
         r=float(np.clip(dst,-self.limit,self.limit))
@@ -157,8 +166,9 @@ class Transport:
             gain=self.s.strength*min(1.,self.limit/max(1.,extent))
             data=(data[0]*gain,data[1]*gain,data[2])
             h=math.ceil(extent*gain+1)
-            return psfs(data,h),psfs(data,h,old)
+            return psfs(data,h),psfs(data,h,old) if seed else None
         h=max(3,math.ceil(abs(r)*1.48+4))
+        if not seed:return _rot(pupil(self.lens,field,r,1/self.pitch,h),theta),None
         alt=math.copysign(math.sqrt(max(r*r-old*old,0)),r)
         return tuple(_rot(pupil(self.lens,field,v,1/self.pitch,h),theta) for v in (r,alt))
 
@@ -172,10 +182,10 @@ class Transport:
         elif max(abs(src),abs(dst))<.32:
             h=np.stack([delta(1)]*3)
         else:
-            t,seed=self.target(q,field,theta)
             if abs(src)<.28:
-                h=t
+                h=self.forward(q,field,theta)
             else:
+                t,seed=self.target(q,field,theta)
                 fam=self.source(q,field,theta)
                 k=[]
                 for p,T,S in zip(fam,t,seed):
@@ -215,10 +225,7 @@ def edge_terms(alpha,bg,qn,qb,bank):
     top=cv2.dilate(alpha,np.ones((5,5),'uint8'))
     bot=cv2.erode(alpha,np.ones((5,5),'uint8'))
     seeds=(top-bot)>.07
-    As=alpha.copy()
-    signed=np.zeros_like(bg)
-    target=np.zeros_like(bg)
-    if not seeds.any():return As,signed,target
+    if not seeds.any():return alpha.copy(),np.zeros_like(bg),np.zeros_like(bg)
     # Use local planes in short overlapping edge segments. Bin area is
     # independent of image exposure. Width is the maximum center shift.
     cap=bank.limit
@@ -228,18 +235,31 @@ def edge_terms(alpha,bg,qn,qb,bank):
     rad=max(3,int(min(cap,np.percentile(n0[seeds],99.9)*1.3+3)))
     band=(cv2.dilate(alpha,np.ones((2*rad+1,)*2,'uint8'))-
           cv2.erode(alpha,np.ones((2*rad+1,)*2,'uint8')))>.02
-    yy,xx=np.where(band)
     tile=128 if not bank.preview else 96
-    groups=(yy//tile)*(1+w//tile)+xx//tile
-    for code in np.unique(groups):
-        take=groups==code
-        y,x=yy[take],xx[take]
-        cx,cy=np.mean(x),np.mean(y)
-        field,theta=bank.coords(cx,cy)
-        near=float(np.median(qn[y,x]))
-        far=float(np.median(qb[y,x]))
-        s=bank.paired(near,far,field,theta,True)
-        t=bank.paired(near,far,field,theta)
+    blocks=[]
+    for y0 in range(0,h,tile):
+        for x0 in range(0,w,tile):
+            y,x=np.nonzero(band[y0:y0+tile,x0:x0+tile])
+            if not len(x):continue
+            y+=y0
+            x+=x0
+            field,theta=bank.coords(np.mean(x),np.mean(y))
+            near=float(np.median(qn[y,x]))
+            far=float(np.median(qb[y,x]))
+            s=bank.paired(near,far,field,theta,True)
+            t=bank.paired(near,far,field,theta)
+            blocks.append((y0//tile,x0//tile,y,x,s,t))
+            bank.stats.edge_samples+=len(x)
+    from . import accelerate,cuda_edges
+    return accelerate.dispatch(bank,cuda_edges.integrate,_edge_cpu,alpha,bg,band,tile,blocks)
+
+
+def _edge_cpu(alpha,bg,band,tile,blocks):
+    h,w=alpha.shape
+    As=alpha.copy()
+    signed=np.zeros_like(bg)
+    target=np.zeros_like(bg)
+    for _,_,y,x,s,t in blocks:
         margin=2+int(np.ceil(max(abs(s[:,:4]).max(),abs(t[:,:4]).max())))
         x0,y0=max(0,x.min()-margin),max(0,y.min()-margin)
         box=np.s_[y0:min(h,y.max()+margin+1),x0:min(w,x.max()+margin+1)]
@@ -250,5 +270,4 @@ def edge_terms(alpha,bg,qn,qb,bank):
         As[y,x]=blur(a,marginal(s))[idx]
         signed[y,x]=covariance(a,bg[box],s,where=where)[idx]
         target[y,x]=covariance(a,bg[box],t,where=where)[idx]
-        bank.stats.edge_samples+=len(x)
     return As.clip(0,1),signed,target

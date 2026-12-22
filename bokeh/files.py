@@ -4,7 +4,6 @@ import io
 import os
 import shutil
 import struct
-import subprocess
 import tempfile
 import uuid
 from dataclasses import dataclass
@@ -12,11 +11,20 @@ import cv2
 import numpy as np
 from PIL import Image, ImageOps, ImageCms
 import tifffile as tf
-from .config import ADC, HOME, NO_WINDOW
+from .config import ADC, HOME
+from . import adobe_input, raw_profile
+from .adobe_input import main_image, orient as orientation
 from .scene import size,resize
 
 JPEGS={'.jpg','.jpeg','.jpe','.png','.webp'}
 RAWS={'.dng','.arw','.sr2','.nef','.nrw','.cr2','.cr3','.crw','.orf','.orf2','.rw2','.pef','.raf','.rwl','.3fr','.iiq','.erf','.srw','.raw','.mos','.dcr','.mrw','.x3f','.mef','.fff'}
+
+DEFAULT_JPEG_QUALITY=90
+
+def save_jpeg(path,rgb,profile,quality=DEFAULT_JPEG_QUALITY):
+    if type(quality) is not int or not 1<=quality<=100:
+        raise ValueError('JPEG 质量应为 1 到 100 之间的整数。')
+    Image.fromarray(rgb).save(path,'JPEG',quality=quality,subsampling=0,icc_profile=profile)
 
 def encode(x):
     x=np.clip(x,0,1)
@@ -35,12 +43,6 @@ def tag(page,key,default):
     p=page.tags.get(key)
     return p.value if p else default
 
-def orientation(img,n):
-    if n in (5,6,7,8):img=img.swapaxes(0,1)
-    if n in (2,3,6,7):img=img[:,::-1]
-    if n in (3,4,7,8):img=img[::-1]
-    return np.ascontiguousarray(img)
-
 def exif_info(data):
     def num(key):
         n=data.get(key)
@@ -52,36 +54,13 @@ def exif_info(data):
     return dict(focal=num('FocalLength'),equiv=num('FocalLengthIn35mmFilm'),fnumber=num('FNumber'),distance=num('SubjectDistance'))
 
 def adobe(src,out,linear):
-    if not ADC.is_file():raise FileNotFoundError('请先安装 Adobe DNG Converter，或设置 BOKEH_ADC。')
-    out.mkdir(parents=True,exist_ok=False)
-    flags=['-u','-l','-p0'] if linear else ['-c','-p2']
-    result=subprocess.run([ADC,*flags,'-d',out,src],capture_output=True,timeout=240,creationflags=NO_WINDOW)
-    files=list(out.glob('*.dng'))
-    if result.returncode or len(files)!=1:raise RuntimeError('Adobe DNG Converter 转换失败，请检查格式和版本。')
-    return files[0]
-
-def main_image(t):
-    root=t.pages[0]
-    candidates=[root]+list(root.pages or [])
-    raw=max(candidates,key=lambda x:x.imagewidth*x.imagelength)
-    if int(raw.photometric)!=34892 or raw.samplesperpixel!=3 or raw.dtype!=np.uint16 or raw.planarconfig!=1:
-        raise ValueError('需要三通道 16 位 Linear DNG，当前 RAW 未能可靠转换。')
-    return root,raw
+    if linear: return adobe_input.linear(src,out.parent,ADC,layout=True)
+    return adobe_input.convert(src,out,['-c','-p2'],ADC)
 
 def _matrix(root):
-    neutral=numbers(tag(root,50728,(1,1,1)))[:3]
-    wb=np.diag(1./np.maximum(neutral,.01))
-    xyz=np.array([[3.133856,-1.616867,-.490615],[-.978768,1.916142,.033454],[.071945,-.228991,1.405243]])
-    fm=tag(root,50965,tag(root,50964,None))
-    cm=tag(root,50722,tag(root,50721,None))
-    if fm is not None:
-        transform=xyz@numbers(fm).reshape(3,3)@wb
-    elif cm is not None:
-        transform=xyz@np.linalg.pinv(numbers(cm).reshape(3,3))
-        transform/=np.maximum(transform@neutral,.02)[:,None]
-    else:transform=wb
-    ev=float(numbers(tag(root,50730,(0,1)))[0])
-    return np.asarray(transform*2**np.clip(ev,-2,3),'f')
+    """Legacy helper for callers holding an open, unconverted root IFD."""
+    return raw_profile.working_matrix(root.tags)[0]
+
 
 def _replace_ifd(f,offset,drop):
     # Classic TIFF IFD. Keep every referenced offset, including subdirectories,
@@ -94,6 +73,74 @@ def _replace_ifd(f,offset,drop):
     f.seek(offset)
     f.write(struct.pack('<H',len(keep))+b''.join(keep)+tail+b'\0'*(12*(n-len(keep))))
 
+# Keep the chosen calibration in exported Linear DNGs. ADC may otherwise
+# promote its own primary profile while recompressing the image. A private
+# copy gets a new root IFD. Pixel offsets and other directories never move.
+_PROFILE_EXTRAS = {50933,50934,50937,50938,50939,50940,50941,50942,
+                   50981,50982,51107,51108,51109,51110,52525,52537,
+                   50725,50726,52538,52533,52534,52535}
+
+
+def _profile_entry(f,key,t):
+    kind=t.dtype
+    if kind==2:
+        payload=t.value.encode('utf8')+b'\0'
+        n=len(payload)
+    else:
+        items=np.atleast_1d(t.value).ravel().tolist()
+        n=len(items)//(2 if kind in (5,10) else 1)
+        fmt={3:'H',4:'I',5:'I',8:'h',9:'i',10:'i',11:'f',12:'d'}[kind]
+        payload=struct.pack('<'+fmt*len(items),*items)
+    if len(payload)>4:
+        offset=f.tell()
+        f.write(payload)
+        if f.tell()&1:f.write(b'\0')
+        payload=struct.pack('<I',offset)
+    return struct.pack('<HHI4s',key,kind,n,payload)
+
+
+def install_profile(path,profile):
+    """Only call on an unpublished optical DNG, never on the user's RAW."""
+    if profile is None or profile.source=='adc':
+        return
+    with tf.TiffFile(path) as doc:
+        if doc.is_bigtiff or doc.byteorder!='<':
+            raise ValueError('无法在此 DNG 布局中保留原机标定。')
+        root,raw=main_image(doc)
+        root_offset,raw_offset=root.offset,raw.offset
+    remove=raw_profile.FIELDS|_PROFILE_EXTRAS
+    tags=dict(profile.tags)
+    tags[50936]=raw_profile.Field(2,'Embedded')
+    # DNG requires the first color slot. Compact gaps without ever moving
+    # a calibration or a forward transform independently of its illuminant.
+    slots=[slot for slot in raw_profile.SLOTS if slot[0] in tags]
+    write={k:t for k,t in tags.items() if not any(k in s for s in raw_profile.SLOTS)}
+    for src,dst in zip(slots,raw_profile.SLOTS):
+        for a,b in zip(src,dst):
+            if a in tags:write[b]=tags[a]
+    with Path(path).open('r+b') as f:
+        if raw_offset!=root_offset:
+            _replace_ifd(f,raw_offset,remove)
+        f.seek(root_offset)
+        count,=struct.unpack('<H',f.read(2))
+        entries={}
+        for _ in range(count):
+            entry=f.read(12)
+            key,=struct.unpack('<H',entry[:2])
+            if key not in remove:entries[key]=entry
+        next_ifd=f.read(4)
+        f.seek(0,2)
+        if f.tell()&1:f.write(b'\0')
+        for key,t in write.items():
+            entries[key]=_profile_entry(f,key,t)
+        offset=f.tell()
+        f.write(struct.pack('<H',len(entries)))
+        for k in sorted(entries):f.write(entries[k])
+        f.write(next_ifd)
+        f.seek(4)
+        f.write(struct.pack('<I',offset))
+
+
 @dataclass
 class Photo:
     path:Path
@@ -105,13 +152,14 @@ class Photo:
     black:object=0
     white:object=65535
     workspace:object=None
+    profile:raw_profile.Profile=None
 
     def display(self,x=None,limit=0):
         v=self.linear if x is None else x
         if limit:v=resize(v,size(v.shape,limit))
         return encode(cv2.transform(v,self.matrix) if self.matrix is not None else v)
 
-    def save(self,out,linear,progress=lambda _:None):
+    def save(self,out,linear,progress=lambda _:None,*,jpeg_quality=DEFAULT_JPEG_QUALITY):
         out=Path(out).absolute()
         if out.resolve()==self.path.resolve():raise ValueError('请另存为新文件，原片受保护。')
         if out.suffix.lower()=='.dng':
@@ -121,7 +169,11 @@ class Photo:
         tmp=out.with_name('.'+uuid.uuid4().hex+out.suffix)
         try:
             profile=ImageCms.ImageCmsProfile(ImageCms.createProfile('sRGB')).tobytes()
-            Image.fromarray(self.display(linear)).save(tmp,quality=97,subsampling=0,icc_profile=profile)
+            rgb=self.display(linear)
+            if out.suffix.lower()=='.png':
+                Image.fromarray(rgb).save(tmp,'PNG',icc_profile=profile)
+            else:
+                save_jpeg(tmp,rgb,profile,jpeg_quality)
             os.replace(tmp,out)
         finally:tmp.unlink(missing_ok=True)
         return out
@@ -147,14 +199,23 @@ class Photo:
                 f.seek(offset)
                 f.write(memoryview(expected))
                 for at in ifds:_replace_ifd(f,at,{50781,50972,51111,50969})
+            install_profile(src,self.profile)
             progress('Adobe 正在重建预览和校验值')
             pack=adobe(src,d/'pack',False)
+            native=self.profile is not None and self.profile.source!='adc'
+            if native:
+                install_profile(pack,self.profile)
             progress('逐像素校验新 DNG')
             with tf.TiffFile(pack) as t:
                 root,raw=main_image(t)
                 actual=raw.asarray()
                 if actual.shape!=expected.shape or not np.array_equal(expected,actual):
                     raise ValueError('压缩后像素不一致，未保存。')
+                if native:
+                    used=raw_profile.resolve(pack,pack,root,raw)
+                    if used.source=='adc' or not np.array_equal(used.fixed,self.profile.fixed) or not np.array_equal(used.display,self.profile.display):
+                        raise ValueError('导出 DNG 丢失了原机矩阵，未保存。')
+                    color={k:v for k,v in color.items() if k in (50708,274)}
                 for key,val in color.items():
                     if val is not None and tag(root,key,None)!=val:raise ValueError('Adobe 改变了相机色彩或方向标签 '+str(key))
             tmp=out.with_name('.'+uuid.uuid4().hex+'.dng')
@@ -186,14 +247,15 @@ def load(path,progress=lambda _:None):
         template=adobe(path,Path(tmp.name)/'linear',True)
         with tf.TiffFile(template) as t:
             root,raw=main_image(t)
-            black=numbers(tag(raw,50714,0))
-            white=np.asarray(tag(raw,50717,65535),dtype='f')
-            if black.size not in (1,3) or white.size not in (1,3) or np.any(white<=black):
-                raise ValueError('不支持此黑电平重复模式。')
-            x=(raw.asarray().astype('f')-black)/(white-black)
-            ori=int(tag(root,274,1))
+            x,ori,black,white=adobe_input.samples(root,raw)
             info=exif_info(tag(root,34665,{}))
-            return Photo(path,orientation(x,ori),info,template,_matrix(root),ori,black,white,tmp)
+            profile=raw_profile.resolve(path,template,root,raw)
+            info.update(matrix_source=profile.source,matrix_detail=profile.detail)
+            print('RAW matrix',profile.detail,flush=True)
+            # Never pre-balance the sensor samples. The preview transform is
+            # separate from the fixed basis used by the target cameras.
+            preview=profile.display if profile.display is not None else profile.fixed
+            return Photo(path,x,info,template,preview,ori,black,white,tmp,profile)
     except Exception:
         tmp.cleanup()
         raise

@@ -1,6 +1,5 @@
 """Jiangtherapee Bokeh Lab · Qt desktop editor."""
-from dataclasses import replace
-import math, os, sys
+import math, os, sys, time
 from pathlib import Path
 if sys.version_info<(3,11):
     # PySide's typing compatibility layer changes typing.Self in Python 3.10.
@@ -12,11 +11,13 @@ from PySide6.QtWidgets import (QApplication,QMainWindow,QWidget,QFrame,QLabel,QP
     QVBoxLayout,QFileDialog,QComboBox,QSlider,QDoubleSpinBox,QSizePolicy,QScrollArea,QProgressBar,
     QMessageBox,QLineEdit,QCompleter,QCheckBox)
 import numpy as np
-from .files import load,RAWS,JPEGS
+from .files import DEFAULT_JPEG_QUALITY,load,RAWS,JPEGS
 from .optics import Settings,catalog,prescription
-from .render import render
+from .finish import Pipeline, rgb8, save_codes
+from . import large35
+from . import jtl
+from .config import HOME, DEFAULT_LENS
 from .scene import build
-from .config import DEFAULT_LENS
 
 BG='#121517'
 ACCENT='#c9ee91'
@@ -86,6 +87,21 @@ def spin(low,high,value,step=.1,dec=2):
     b.setValue(value);b.setKeyboardTracking(False)
     b.setAlignment(Qt.AlignCenter)
     return b
+def percent_row(box,title,value,maximum=100,minimum=0):
+    caption=label(title)
+    caption.setMinimumWidth(92)
+    slider=QSlider(Qt.Horizontal)
+    slider.setRange(minimum,maximum)
+    slider.setValue(value)
+    number=spin(minimum,maximum,value,1,0)
+    number.setFixedWidth(76)
+    number.setSuffix('%')
+    for widget in (slider,number):widget.setAccessibleName(title)
+    slider.valueChanged.connect(number.setValue)
+    number.valueChanged.connect(lambda v:slider.setValue(round(v)))
+    row(box,caption,slider,number)
+    return caption,slider,number
+
 def pix(rgb):
     y=np.ascontiguousarray(rgb)
     return QPixmap.fromImage(QImage(y.data,y.shape[1],y.shape[0],y.strides[0],QImage.Format_RGB888).copy())
@@ -107,7 +123,7 @@ class Canvas(QWidget):
         super().__init__()
         self.source=self.after=None
         self.zoom=1.;self.pan=QPointF();self.down=None
-        self.preview=False;self.compare=False;self.split=.33;self.point=None
+        self.preview=False;self.compare=False;self.split=.33;self.point=None;self.matched=None
         self.setMouseTracking(True)
         self.setMinimumSize(240,260)
         self.setCursor(Qt.CrossCursor)
@@ -141,11 +157,11 @@ class Canvas(QWidget):
             draw(self.source if self.preview or not self.after else self.after)
             if self.compare and not self.preview and self.after:
                 x=r.left()+self.split*r.width()
-                p.save();p.setClipRect(QRectF(r.left(),r.top(),self.split*r.width(),r.height()));draw(self.source);p.restore()
+                p.save();p.setClipRect(QRectF(r.left(),r.top(),self.split*r.width(),r.height()));draw(self.matched if self.matched else self.source);p.restore()
                 p.setPen(QPen(QColor('#efefeb'),1.3));p.drawLine(QPointF(x,r.top()),QPointF(x,r.bottom()))
                 p.setBrush(QColor('#1f2627'));p.drawEllipse(QPointF(x,r.center().y()),16,16)
                 p.drawText(QRectF(x-15,r.center().y()-15,30,30),Qt.AlignCenter,'‹  ›')
-                for j,t in enumerate(('原片','渲染')):
+                for j,t in enumerate(('未虚化' if self.matched else '原片','成片')):
                     a=QRectF(r.left()+12 if not j else r.right()-69,r.top()+12,56,26)
                     p.setPen(Qt.NoPen);p.setBrush(QColor(20,23,24,190));p.drawRoundedRect(a,5,5)
                     p.setPen(QColor('#f3f4f2'));p.drawText(a,Qt.AlignCenter,t)
@@ -207,9 +223,10 @@ class Editor(QMainWindow):
         self.resize(1400,910);self.setMinimumSize(955,650)
         self.setWindowIcon(QIcon(logo()));self.setAcceptDrops(True)
         self.pool=QThreadPool(self);self.pool.setMaxThreadCount(1)
-        self.photo=self.scene=None;self.lock=False;self.revision=0
+        self.fullPhoto=self.large=self.largeCodes=None
+        self.photo=self.scene=self.pipeline=None;self.lock=False;self.revision=0
         self.jobs=[];self.original_focus=1.;self.target=1.;self.registered=None
-        self.timer=QTimer(self);self.timer.setInterval(240);self.timer.setSingleShot(True);self.timer.timeout.connect(self.refresh)
+        self.timer=QTimer(self);self.timer.setInterval(120);self.timer.setSingleShot(True);self.timer.timeout.connect(self.refresh)
         shell=QWidget();shell.setObjectName('shell');self.setCentralWidget(shell)
         base=layout(shell,gap=0)
         top=QFrame();top.setObjectName('top');bar=layout(top,True,13,10)
@@ -230,7 +247,7 @@ class Editor(QMainWindow):
         self.canvas.focus.connect(self.click);self.canvas.open.connect(self.choose)
         tools=QFrame();tools.setObjectName('bottom')
         shelf=layout(tools,True,12)
-        self.compare=button('左右对比',self.toggle);self.compare.setCheckable(True)
+        self.compare=button('左右对比',self.toggle,tip='同一套显影设置下比较虚化前后');self.compare.setCheckable(True)
         self.before=button('按住看原片',tip='按住空格')
         self.before.pressed.connect(lambda:self.previous(True));self.before.released.connect(lambda:self.previous(False))
         self.zoom=label('1.0×','sub')
@@ -247,6 +264,19 @@ class Editor(QMainWindow):
         side=QWidget();side.setObjectName('side');self.side=side
         scroll.setWidget(side)
         s=layout(side,False,20,10)
+        self.route=QComboBox()
+        self.route.addItem('SHARP   ·   原构图','sharp')
+        self.route.addItem('SHARP   ·   中央 35 mm','crop')
+        if large35.WORKER.is_file() and jtl.available():
+            self.route.addItem('Large   ·   35 AA  ƒ/2','large')
+        s.addWidget(self.route)
+        self.makeLarge=button('生成 Large 成片',self.generateLarge,'primary')
+        self.makeLarge.hide()
+        s.addWidget(self.makeLarge)
+        self.optical=QWidget()
+        column=s
+        column.addWidget(self.optical)
+        s=layout(self.optical,gap=10)
         row(s,label('目标镜头','heading'),None,label(str(len(catalog()))+' 处方','tag'))
         self.lens=self.lensPicker()
         s.addWidget(self.lens)
@@ -272,6 +302,44 @@ class Editor(QMainWindow):
         self.anchorBtn=button('以当前点作为原拍摄焦面',self.anchor)
         s.addWidget(self.anchorBtn)
         line()
+        s=column
+        credit=label(f'<a style="color:#c9ee91;text-decoration:none" href="{jtl.URL}">Jiangtherapee-to-Leica ↗</a>','sub')
+        credit.setOpenExternalLinks(True)
+        credit.setToolTip(jtl.URL)
+        row(s,label('JTL 显影','heading'),None,credit)
+        self.lookMode=QComboBox()
+        for key,name in jtl.MODES.items():
+            self.lookMode.addItem({'m9':'M9   ·   KAF-18500','m10r':'M10-R   ·   估计响应'}.get(key,name),key)
+        if not jtl.available():self.lookMode.setCurrentIndex(self.lookMode.findData('off'))
+        s.addWidget(self.lookMode)
+        self.tone=QWidget()
+        panel=layout(self.tone,gap=5)
+        self.ev=spin(-3.,3.,0.,.1,2);self.ev.setSuffix(' EV');self.ev.setMinimumWidth(107)
+        self.resetGrade=button('复位',self.resetLook,'quiet')
+        self.autoGain=QCheckBox('自动增益')
+        self.autoGain.setChecked(True)
+        self.autoGain.setToolTip('根据原片匹配亮度。关闭时以 0 EV 为基准，保留曝光补偿和机身自动白平衡。')
+        panel.addWidget(self.autoGain)
+        row(panel,label('曝光补偿'),self.resetGrade,None,self.ev)
+        default=jtl.Look()
+        self.powerLabel,self.light,self.power=percent_row(panel,'局部重打光',default.strength)
+        _,self.shoulderSlider,self.shoulder=percent_row(panel,'高光压缩',default.shoulder)
+        _,self.chromaSlider,self.chroma=percent_row(panel,'降彩噪',default.chroma)
+        self.meter=label('原片自动测光','sub');self.meter.setWordWrap(True)
+        panel.addWidget(self.meter);s.addWidget(self.tone)
+        self.autoGain.toggled.connect(self.lookChanged)
+        self.lookMode.currentIndexChanged.connect(self.lookChanged)
+        for widget in (self.ev,self.chroma,self.shoulder,self.light):
+            widget.valueChanged.connect(self.lookChanged)
+        line()
+        self.exportFormat=QComboBox();self.exportFormat.setAccessibleName('导出格式')
+        self.exportFormat.setMinimumWidth(164)
+        row(s,label('导出格式','heading'),None,self.exportFormat)
+        self.jpegLabel,self.jpegSlider,self.jpegQuality=percent_row(s,'JPEG 质量',DEFAULT_JPEG_QUALITY,minimum=1)
+        self.jpegSlider.setToolTip('仅影响 JPEG 保存质量，使用 4:4:4 色度采样。')
+        self.exportFormat.currentIndexChanged.connect(self.updateQuality)
+        self.lookChanged()
+        line()
         row(s,label('原片参数','heading'),None,button('重读照片参数',self.resetMetadata,'quiet'))
         self.metadata=label('打开后自动读取 EXIF','sub');self.metadata.setWordWrap(True);s.addWidget(self.metadata)
         self.fl=spin(.5,4000,8.71);self.eq=spin(1,4000,35.,1.,1)
@@ -282,14 +350,13 @@ class Editor(QMainWindow):
         self.sourceBox.setCheckable(True);s.addWidget(self.sourceBox)
         self.extra=QWidget();more=layout(self.extra)
         self.inputLens=self.lensPicker(True);more.addWidget(self.inputLens)
-        self.cut=spin(0,.85,.27,.05)
         self.quality=QComboBox()
         self.quality.addItems(['约略估计','采用记录值','接近标定值'])
         self.capture=spin(0,500,0,.01,3);self.capture.setSpecialValueText('从画面估计')
         self.capture.setToolTip('只填拍摄时独立知道的距离。填 0 时沿用原片的焦点估计。')
         self.capture.setMinimumWidth(120)
         row(more,label('拍摄距离   m'),None,self.capture)
-        row(more,label('边角瞳孔截切'),None,self.cut)
+        _,self.cutSlider,self.cut=percent_row(more,'边角瞳孔截切',27,85)
         row(more,label('输入可信度'),None,self.quality)
         s.addWidget(self.extra);self.extra.hide()
         self.warning=label('','sub');self.warning.setWordWrap(True);s.addWidget(self.warning)
@@ -308,9 +375,68 @@ class Editor(QMainWindow):
         self.quality.currentIndexChanged.connect(self.change)
         self.capture.valueChanged.connect(self.setCapture)
         self.inputLens.currentIndexChanged.connect(self.change)
+        self.route.currentIndexChanged.connect(self.switchRoute)
         for seq,fn in [('Ctrl+O',self.choose),('Ctrl+S',self.export),('[',lambda:self.nudge(1)),(']',lambda:self.nudge(-1))]:
             QShortcut(QKeySequence(seq),self,activated=fn)
         self.controls(False)
+    def switchRoute(self):
+        active=self.route.currentData()=='large'
+        self.optical.setVisible(not active)
+        self.makeLarge.setVisible(active)
+        self.makeLarge.setEnabled(self.fullPhoto is not None)
+        for i in range(self.lookMode.count()):
+            self.lookMode.model().item(i).setEnabled(not active or self.lookMode.itemData(i) in jtl.SPECTRAL)
+        if active and self.lookMode.currentData() not in jtl.SPECTRAL:
+            with QSignalBlocker(self.lookMode):self.lookMode.setCurrentIndex(0)
+        self.sourceBox.setVisible(not active)
+        self.extra.setVisible(not active and self.sourceBox.isChecked())
+        self.updateFormats()
+        if self.fullPhoto is not None:
+            self.revision+=1;self.timer.stop();self.busy(True)
+            self.activatePhoto(self.fullPhoto)
+    def generateLarge(self):
+        if self.lock or self.large is None:return
+        self.busy(True)
+        session,look=self.large,self.lookSettings()
+        def task(progress):
+            from .sharp_scene import release
+            release()
+            return session.render(look,progress)
+        def shown(result):
+            before,self.largeCodes,info=result
+            self.canvas.compare=self.compare.isChecked()
+            self.canvas.matched=pix(rgb8(before));self.canvas.after=pix(rgb8(self.largeCodes))
+            self.canvas.update()
+            self.meter.setText(('自动增益  ' if look.auto_gain else '手动曝光  ')+
+                               f"{info['ev']/100:+.2f} EV\n{info['body']}")
+            self.busy(False)
+            self.status.setText('Large  ·  35 AA  ƒ/2  ·  16 位成片已就绪')
+        self.run(task,shown)
+    def lookSettings(self):
+        return jtl.Look(self.lookMode.currentData(),self.light.value(),round(self.ev.value()*100),
+                        int(self.chroma.value()),int(self.shoulder.value()),self.autoGain.isChecked())
+    def resetLook(self):
+        default=jtl.Look()
+        # Block only the downstream controls so the paired widgets stay synced.
+        with QSignalBlocker(self.light), QSignalBlocker(self.chroma), QSignalBlocker(self.shoulder), QSignalBlocker(self.ev):
+            self.power.setValue(default.strength)
+            self.chromaSlider.setValue(default.chroma)
+            self.shoulderSlider.setValue(default.shoulder)
+            self.ev.setValue(default.compensation/100)
+        self.lookChanged()
+    def lookChanged(self,*args):
+        look=self.lookSettings()
+        self.tone.setVisible(look.target!='off')
+        self.updateFormats()
+        self.powerLabel.setText('生动强度' if look.target=='vivid' else '局部重打光')
+        for widget in (self.light,self.power):widget.setAccessibleName(self.powerLabel.text())
+        if self.large is not None:
+            self.largeCodes=None
+            self.canvas.matched=self.canvas.after=None;self.canvas.update()
+            self.controls(False)
+            self.meter.setText('参数已更新，点击生成')
+            return
+        self.change()
     def lensPicker(self,source=False):
         box=QComboBox();box.setEditable(True);box.setInsertPolicy(QComboBox.NoInsert)
         box.setMaximumWidth(294);box.setMaxVisibleItems(15);box.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
@@ -361,6 +487,11 @@ class Editor(QMainWindow):
     def controls(self,v):
         for x in (self.saveButton,self.before,self.compare,self.near,self.far,self.anchorBtn):x.setEnabled(v)
     def toggle(self,v):
+        if (v and self.scene is not None and self.canvas.matched is None
+                and self.lookSettings().target!='off'):
+            # Defer the second development pass until the comparison is visible.
+            self.change()
+            return
         self.canvas.compare=v;self.canvas.update()
     def previous(self,v):
         self.canvas.preview=v;self.canvas.update()
@@ -382,18 +513,34 @@ class Editor(QMainWindow):
         if path:self.openPhoto(path)
     def busy(self,v):
         self.lock=v;self.openButton.setEnabled(not v);self.side.setEnabled(not v)
-        self.controls(not v and self.scene is not None)
-    def run(self,fn,done):
+        self.controls(not v and (self.scene is not None or self.largeCodes is not None))
+    def run(self,fn,done,revision=None):
         job=Job(fn);self.jobs.append(job)
         self.progress.setRange(0,0)
-        job.events.status.connect(self.status.setText)
+        started=time.monotonic()
+        timer=QTimer(self)
+        message=''
+        def tick():
+            if message and job in self.jobs and (revision is None or revision==self.revision):
+                self.status.setText(f'{message}   ·   已用 {int(time.monotonic()-started)} 秒')
+        def status(text):
+            nonlocal message
+            message=text
+            tick()
+        timer.timeout.connect(tick)
+        timer.start(1000)
+        job.events.status.connect(status)
         def finish():
+            timer.stop();timer.deleteLater()
             self.jobs.remove(job)
             if not self.jobs:self.progress.setRange(0,1);self.progress.setValue(0)
         def complete(result):
             finish();done(result)
         def error(msg):
-            finish();self.busy(False)
+            finish()
+            if revision is not None and revision!=self.revision:return
+            self.busy(False)
+            if revision is not None:self.saveButton.setEnabled(False)
             self.status.setText('操作未完成')
             QMessageBox.warning(self,'Bokeh Lab',msg[:740])
         job.events.done.connect(complete);job.events.error.connect(error)
@@ -404,14 +551,44 @@ class Editor(QMainWindow):
         self.busy(True);self.status.setText('读取照片…')
         self.run(lambda p:load(path,p),self.loaded)
     def loaded(self,photo):
-        self.photo=photo;self.scene=None
+        self.fullPhoto=photo
+        self.activatePhoto(photo,reset=True)
+    def activatePhoto(self,photo,reset=False):
+        self.large=self.largeCodes=None
+        route=self.route.currentData()
+        if route!='sharp':
+            try:photo=large35.crop35(photo)
+            except ValueError as exc:
+                self.photo=self.pipeline=self.scene=None
+                self.canvas.after=self.canvas.matched=self.canvas.source=None;self.canvas.update()
+                self.busy(False);self.makeLarge.setEnabled(False)
+                self.status.setText(str(exc)+' 可切回原构图。')
+                return
+        self.photo=photo;self.scene=None;self.pipeline=Pipeline(photo)
+        self.canvas.matched=None;self.meter.setText("原片自动测光" if self.autoGain.isChecked() else "手动曝光")
+        if reset:self.resetLook()
+        else:self.lookChanged()
         self.name.setText(photo.path.name[:37]);self.name.setToolTip(str(photo.path))
         h,w=photo.linear.shape[:2]
-        self.dim.setText(f'{w} × {h}    /    '+('Linear RAW' if photo.template else 'sRGB'))
+        origin={'raw':'原片矩阵','embedded':'内嵌原机矩阵','adc':'ADC 矩阵'}.get(photo.info.get('matrix_source'))
+        self.dim.setText(f'{w} × {h}    /    '+('Linear RAW' if photo.template else 'sRGB')+
+                         ('   ·   '+origin if origin else ''))
+        self.dim.setToolTip(photo.info.get('matrix_detail',''))
         self.canvas.source=pix(photo.display(limit=2900));self.canvas.after=None
+        self.canvas.compare=False
         self.canvas.point=None;self.canvas.fit();self.zoom.setText('1.0×')
         self.resetMetadata()
-        self.analyze()
+        self.eq.setEnabled(route=='sharp')
+        self.fl.setEnabled(route!='large');self.ap.setEnabled(route!='large')
+        if route=='large':
+            self.large=large35.Session(photo)
+            self.makeLarge.setEnabled(True)
+            self.warning.setText('中央 35 mm · 固定 35 AA 全开 · 保留原对焦')
+            self.status.setText('调整 JTL 参数后点击生成 Large 成片')
+            self.busy(False)
+        else:
+            self.warning.clear()
+            self.analyze()
     def resetMetadata(self):
         if self.photo is None:return
         m=self.photo.info
@@ -426,14 +603,22 @@ class Editor(QMainWindow):
         self.setCapture()
     def analyze(self):
         self.busy(True);eq=self.eq.value();photo=self.photo
+        flow,look=self.pipeline,self.lookSettings()
         def task(p):
+            from concurrent.futures import ThreadPoolExecutor
             from .sharp_scene import predict
-            rgb=photo.display(limit=3600)
-            table=predict(rgb,eq,p)
-            p('投影高斯与遮挡层')
-            scene=build(table,rgb,eq)
-            import torch
-            if torch.cuda.is_available():torch.cuda.empty_cache()
+            # The unblurred reference, WB and metering depend only on the
+            # input. Hide that work behind the SHARP read and projection.
+            with ThreadPoolExecutor(1) as pool:
+                source=pool.submit(flow.reference,look,lambda _:None)
+                rgb=photo.display(limit=3600)
+                table=predict(rgb,eq,p)
+                p('投影高斯与遮挡层')
+                scene=build(table,rgb,eq)
+                import torch
+                if torch.cuda.is_available():torch.cuda.empty_cache()
+                if not source.done():p('JTL · 原片显影与测光')
+                source.result()
             return scene
         self.run(task,self.gotScene)
     def gotScene(self,scene):
@@ -476,7 +661,7 @@ class Editor(QMainWindow):
     def settings(self):
         return Settings(self.lens.currentData(),self.fn.value(),self.cfg.currentIndex(),
             self.fl.value(),self.eq.value(),self.ap.value(),self.original_focus,self.target,
-            [.40,.75,.96][self.quality.currentIndex()],self.cut.value(),self.inputLens.currentData() or '',register=self.capture.value()>0 and not self.inputLens.currentData())
+            [.40,.75,.96][self.quality.currentIndex()],self.cut.value()/100,self.inputLens.currentData() or '',register=self.capture.value()>0 and not self.inputLens.currentData())
     def change(self,*args):
         if self.lock or self.scene is None:return
         self.distance.setText(f'≈ {1/self.target:.3f} m')
@@ -487,22 +672,21 @@ class Editor(QMainWindow):
         if self.lock or self.scene is None:return
         if self.scene.equiv!=self.eq.value():
             self.analyze();return
-        rev=self.revision;photo=self.photo;scene=self.scene;s=self.settings()
+        rev=self.revision;flow=self.pipeline;scene=self.scene;s=self.settings();look=self.lookSettings()
+        comparison=self.compare.isChecked()
         def task(p):
             if rev!=self.revision:return None
-            data=[]
-            def track(image,alpha,a,b,bank):
-                if s.register:data.append((a,b,alpha))
-                return a,b
-            y,stats=render(photo.linear,scene,s,960,p,photo.template is not None,correction=track)
-            return photo.display(y),stats,data
+            return flow.preview(scene,s,look,p,lambda:rev!=self.revision,comparison=comparison)
         def shown(result):
             if rev!=self.revision or result is None:return
-            x,stats,data=result
-            self.registered=data[0] if data else None
+            x,stats,self.registered,details,before=result
+            self.meter.setText(details)
+            self.canvas.matched=pix(before) if before is not None else None
+            self.canvas.compare=self.compare.isChecked()
             self.canvas.after=pix(x);self.canvas.update()
             self.saveButton.setEnabled(True)
-            self.status.setText('原光学设置保持不变' if not stats.measured_n else f'预览就绪    ·    有效 ƒ/{stats.measured_n:.2f}    ·    点图移焦    /    滚轮缩放    /    空格看原片')
+            prefix='原光学设置保持不变' if not stats.measured_n else f'预览就绪    ·    {stats.backend}    ·    有效 ƒ/{stats.measured_n:.2f}'
+            self.status.setText(prefix+'    ·    '+jtl.MODES[look.target]+'    ·    空格看原片')
             alerts=[]
             if stats.extrapolated:alerts.append('近摄距离超出处方记录，采用外推。')
             if s.lens==DEFAULT_LENS and s.config==0 and not stats.finite and stats.measured_n:alerts.append('超出 35 AA 对焦表，采用通用模型。')
@@ -511,21 +695,65 @@ class Editor(QMainWindow):
             if stats.inverse_limited:alerts.append('部分原有模糊较强，移焦恢复受限。')
             if stats.capped:alerts.append('极大离焦半径已达到计算上限。')
             self.warning.setText(' '.join(alerts))
-        self.run(task,shown)
+        self.run(task,shown,rev)
+    def updateQuality(self):
+        enabled=self.exportFormat.currentData()=='.jpg'
+        for widget in (self.jpegLabel,self.jpegSlider,self.jpegQuality):widget.setEnabled(enabled)
+    def updateFormats(self):
+        formats={'.jpg':'JPEG'}
+        if self.lookMode.currentData()=='off':
+            formats['.png']='PNG'
+        else:
+            formats.update({'.tif':'16 位 TIFF','.png':'16 位 PNG'})
+        if self.photo is not None and self.photo.template and self.route.currentData()=='sharp':
+            formats['.dng']='线性 DNG · 仅光学'
+        if formats==getattr(self,'formats',None):return
+        self.formats=formats
+        selected=self.exportFormat.currentData()
+        with QSignalBlocker(self.exportFormat):
+            self.exportFormat.clear()
+            for ext,name in formats.items():self.exportFormat.addItem(name,ext)
+            if selected in formats:self.exportFormat.setCurrentIndex(self.exportFormat.findData(selected))
+        self.updateQuality()
     def export(self):
         if not self.saveButton.isEnabled():return
-        photo=self.photo;scene=self.scene;s=self.settings()
-        filters=(['线性 DNG (*.dng)'] if photo.template else [])+['JPEG (*.jpg)','PNG (*.png)']
-        path,_=QFileDialog.getSaveFileName(self,'导出新照片',str(photo.path.with_name(photo.path.stem+'-Bokeh'+('.dng' if photo.template else '.jpg'))),';;'.join(filters))
-        if path:self.saveTo(path)
+        photo=self.photo;look=self.lookSettings()
+        ext=self.exportFormat.currentData()
+        filters={f'{self.formats[key]} (*{key})':key for key in [ext,*[k for k in self.formats if k!=ext]]}
+        suffix='-Bokeh'
+        if look.target!='off' and ext!='.dng':suffix+='-'+jtl.MODES[look.target]
+        if self.large is not None:suffix='-Large-35AA-'+jtl.MODES[look.target]
+        folder=photo.path.parent
+        if folder.drive.upper() in ('G:','I:'):
+            folder=HOME/'exports'
+            folder.mkdir(exist_ok=True,parents=True)
+        path,selected=QFileDialog.getSaveFileName(self,'导出新照片',str(folder/(photo.path.stem+suffix+ext)),';;'.join(filters))
+        if not path:return
+        chosen=filters.get(selected,ext)
+        target=Path(path)
+        typed=target.suffix.lower()
+        # Some native dialogs keep the suggested extension after switching filters.
+        if not typed or (typed==ext and chosen!=ext):
+            target=target.with_suffix(chosen)
+            if target.exists() and QMessageBox.question(self,'确认覆盖',f'“{target.name}” 已存在。要替换吗？')!=QMessageBox.Yes:return
+        actual={'.jpeg':'.jpg','.tiff':'.tif'}.get(target.suffix.lower(),target.suffix.lower())
+        if actual not in self.formats:
+            QMessageBox.warning(self,'导出格式','请使用当前可选的文件扩展名。')
+            return
+        self.exportFormat.setCurrentIndex(self.exportFormat.findData(actual))
+        self.saveTo(str(target))
     def saveTo(self,path):
-        photo=self.photo;scene=self.scene;s=self.settings()
+        flow=self.pipeline;scene=self.scene;s=self.settings();look=self.lookSettings()
+        self.jpegQuality.interpretText()
+        quality=self.jpegSlider.value()
         self.busy(True)
         def task(p):
-            y,stats=render(photo.linear,scene,s,0,p,photo.template is not None)
-            return photo.save(path,y,p)
+            if self.large is not None:return save_codes(self.photo,path,self.largeCodes,jpeg_quality=quality)
+            return flow.save(path,scene,s,look,p,jpeg_quality=quality)
         def done(out):
-            self.busy(False);self.status.setText('已保存    '+out.name);self.status.setToolTip(str(out))
+            self.busy(False)
+            mode='线性 DNG · 未显影' if out.suffix.lower()=='.dng' else jtl.MODES[look.target]
+            self.status.setText('已保存    '+mode+'    ·    '+out.name);self.status.setToolTip(str(out))
         self.run(task,done)
 
 def main():

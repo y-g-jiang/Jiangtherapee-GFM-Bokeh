@@ -4,13 +4,13 @@ import cv2
 import numpy as np
 from .optics import Settings,DEFAULT_LENS
 from .transport import Transport,Stats,edge_terms
+from . import accelerate
 from .scene import size,resize
 from .plates import matte,ramp,extend
 from .visibility import blur
-from .components import isolated
-from .refocus import transfer,white_bounds
-from .matching import phone
-from .highlights import lift
+from .lights import rear_sheet
+from .refocus import local_step
+from .highlights import lift,camera_range
 
 
 def _planes(q,alpha,bank):
@@ -53,9 +53,10 @@ def _tiling(w,h,preview):
             yield (cx,cy,x0,y0,x1,y1,(b[:,None]*a[None,:])[:,:,None])
 
 
-def _sheet(rgb,alpha,q,bank,nodes,progress,layer):
+def _sheet(rgb,alpha,q,bank,nodes,progress,layer,clipping=None):
     h,w=q.shape
     windows=list(_tiling(w,h,bank.preview))
+    marked=np.zeros_like(alpha) if clipping is not None else None
     out=np.zeros((h,w,4),'f')
     occupancy=np.zeros_like(alpha) if layer=='近层' else None
     for j,(cx,cy,x0,y0,x1,y1,blend) in enumerate(windows):
@@ -75,15 +76,20 @@ def _sheet(rgb,alpha,q,bank,nodes,progress,layer):
             mass=alpha[sl]*likelihood
             if mass.max()<1.e-8:continue
             v=rgb[sl]*mass[...,None]
+            flagged=clipping is not None and clipping.near[sl].any()
+            if flagged:tagged=v*clipping.near[sl][...,None]
             if psf[1,r,r]<.999999:
                 g=blur(mass,psf[1])
                 for c in range(3):
                     p=blur(v[...,c],psf[c])
+                    if flagged:tagged[...,c]=blur(tagged[...,c],psf[c])
                     if c!=1:
                         # Do not tint a neutral edge merely because the three
                         # monochromatic coverage integrals differ slightly.
                         pc=blur(mass,psf[c])
-                        p*=np.maximum(g,0)/np.maximum(pc,1.e-7)
+                        scale=np.maximum(g,0)/np.maximum(pc,1.e-7)
+                        p*=scale
+                        if flagged:tagged[...,c]*=scale
                     v[...,c]=p
                 mass=g
             crop=np.s_[y0-y2:y1-y2,x0-x2:x1-x2]
@@ -97,7 +103,12 @@ def _sheet(rgb,alpha,q,bank,nodes,progress,layer):
                     occupancy[y0:y1,x0:x1]+=blend[...,0]*cover[crop]
             buf=out[y0:y1,x0:x1]
             buf[:,:,:3]+=blend*v[crop]
+            if flagged:
+                marked[y0:y1,x0:x1]+=blend[...,0]*tagged[crop].sum(2)
             buf[:,:,3]+=blend[:,:,0]*mass[crop]
+    if clipping is not None:
+        from .clipping import light_fraction
+        clipping.near=light_fraction(out[:,:,:3],marked)
     if occupancy is not None:
         # The ratio is exact for constant-opacity patches. Exterior planes
         # omitted by tile culling should not enter the denominator at an edge.
@@ -108,19 +119,22 @@ def _sheet(rgb,alpha,q,bank,nodes,progress,layer):
 
 
 def _restore_tiles(image,opacity,q,bank):
-    """Small focus moves. No correction through mixed edges or strong saturation."""
+    """Limited refocus with a local, observed-data-only optical correction."""
     offset=abs(bank.pair(bank.s.focus)[0])
     if offset<.28:return image
     h,w=q.shape
-    out=np.zeros((h,w),'f')
-    support=np.zeros_like(out)
-    lum=image.mean(2)
     u0,u1=bank.pair(0)
     v0,v1=bank.pair(1)
     s=np.abs((v0-u0)*q+u0)
     d=np.abs((v1-u1)*q+u1)
-    live=(d<s)&(d<2.5)&(s>.28)&(s<4.)&(opacity>.99)&(image.max(2)<.965)
+    # Do not admit an unrecoverable source PSF just because a preview
+    # downsampled it. The lower sampling limit is on the rendered grid.
+    scale=bank.render_scale
+    live=(d<s)&(d<2.5*scale)&(s>.28)&(s<4.*scale)&(opacity>.99)&(image.max(2)<.965)
     if not live.any():return image
+    out=np.zeros((h,w),'f')
+    support=np.zeros_like(out)
+    lum=image.mean(2)
     size=160
     for y in range(0,h,size//2):
         for x in range(0,w,size//2):
@@ -128,26 +142,29 @@ def _restore_tiles(image,opacity,q,bank):
             valid=live[box]
             if min(valid.shape)<48 or valid.mean()<.3:continue
             z=np.median(q[box][valid])
-            src,dst=bank.pair(z)
             field,theta=bank.coords(x+valid.shape[1]*.5,y+valid.shape[0]*.5)
             y0=lum[box]
-            if y0.std()<.002:continue
-            # A working white-noise level from second differences. The iid
-            # guarantee on synthetic patches does not extend to this estimate.
+            disparity=abs(q[box]-z)*abs(u1-v1)
+            valid=valid&(disparity<1.)
+            # The noise estimate must not see clipped or other-depth pixels.
+            measured=cv2.erode(valid.astype('uint8'),None).astype(bool)
+            if not measured.any() or y0[measured].std()<.002:continue
             hp=cv2.filter2D(y0,-1,np.array([[1,-2,1],[-2,4,-2],[1,-2,1]],'f'))
-            sigma=max(1.e-4,np.median(abs(hp[valid]))/(.67449*6))
-            f=np.pad(y0,14,mode='reflect')
+            sigma=max(1.e-4,np.median(abs(hp[measured]))/(.67449*6))
             target=bank.target(z,field,theta)[0][1]
-            pairs=[(k,target) for k in bank.source(z,field,theta)[1]]
-            if max(max(len(a),len(b)) for a,b in pairs)>=min(f.shape):continue
-            res=transfer(f,pairs,white_bounds(f.shape,sigma),iid=sigma)
-            change=res.image[14:-14,14:-14]-y0
+            sources=bank.source(z,field,theta)[1]
+            change,usable=local_step(y0,valid,sources,target,sigma)
+            if not usable.any():continue
             ramp2=np.outer(np.hanning(y0.shape[0]),np.hanning(y0.shape[1])).astype('f')
-            window=ramp2*valid*ramp(abs(q[box]-z)*abs(u1-v1),1.,.3)
+            window=ramp2*usable*ramp(disparity,1.,.3)
             out[box]+=change*window
             support[box]+=window
-            if res.bands_used:bank.stats.refocused+=1
-    return np.maximum(0,image+(out/np.maximum(.3,support))[...,None])
+            if change.any():bank.stats.refocused+=1
+    # A common gain keeps the original chromaticity even near black.
+    change=out/np.maximum(.3,support)
+    gain=np.divide(change,lum,out=np.zeros_like(lum),where=lum>1.e-7)
+    return image*np.maximum(0.,1.+gain[...,None])
+
 
 
 def _depth(layer,wh):
@@ -158,7 +175,8 @@ def _depth(layer,wh):
     return extend(z,valid,.65)
 
 
-def render(image,scene,s,limit=0,progress=lambda _:None,camera=False,*,diagnostic=None,correction=None):
+def render(image,scene,s,limit=0,progress=lambda _:None,camera=False,*,diagnostic=None,correction=None,
+           recovered=None,unbounded=False,clipping=None,cache=None):
     if min(image.shape[:2])<8:raise ValueError('图像太小')
     if min(s.focus,s.source_focus,s.focal,s.equiv,s.fnumber)<=0:raise ValueError('镜头参数无效')
     wh=size(image.shape,limit or max(image.shape))
@@ -168,17 +186,38 @@ def render(image,scene,s,limit=0,progress=lambda _:None,camera=False,*,diagnosti
     if (s.strength==0 or (s.source_lens and s.source_lens==s.lens and s.config==0 and
         abs(s.fnumber-n)<1.e-7 and abs(s.source_focus-s.focus)<1.e-7 and s.strength==1.)):
         return resize(image,wh).copy(),Stats()
-    rgb=resize(lift(image) if camera else image,wh)
     progress('计算光瞳与像差')
-    bank=Transport(s,wh,bool(limit))
-    A,B=scene.layers
-    a=resize(A[:,:,4],wh).clip(0,1)
-    valid=resize(B[:,:,4],wh)
-    hidden=resize(B[:,:,:3],wh)/np.maximum(valid[...,None],1.e-5)
-    alpha,bg=matte(rgb,a,hidden,valid,camera)
-    del a,hidden,valid
-    zn=_depth(A,wh)
-    zb=_depth(B,wh)
+    bank=Transport(s,wh,bool(limit),native_wh=image.shape[1::-1])
+    bank.gpu=accelerate.available(wh)
+    if bank.gpu:bank.stats.backend='CUDA'
+    if camera:
+        if recovered is None:
+            progress('从原始通道估计高光颜色')
+            recovered=lift(image,bank.stats)
+        elif recovered.shape!=image.shape:
+            raise ValueError('高光恢复与原片尺寸不匹配。')
+    source=recovered if camera else image
+    # These are observed layers, independent of the selected focus or lens.
+    # Pipeline owns a single preview cache and immutable clipping evidence.
+    if (cache and cache['scene'] is scene and cache['source'] is source
+            and cache['key']==(wh,camera,clipping is not None)):
+        rgb,alpha,bg,zn,zb=cache['plates']
+        if clipping is not None:clipping.near,clipping.rear=cache['loss']
+    else:
+        rgb=resize(source,wh)
+        A,B=scene.layers
+        a=resize(A[:,:,4],wh).clip(0,1)
+        valid=resize(B[:,:,4],wh)
+        hidden=resize(B[:,:,:3],wh)/np.maximum(valid[...,None],1.e-5)
+        alpha,bg=accelerate.dispatch(bank,accelerate.matte,matte,rgb,a,hidden,valid,camera)
+        if clipping is not None:clipping.split(a)
+        del a,hidden,valid
+        zn=_depth(A,wh)
+        zb=_depth(B,wh)
+        if cache is not None:
+            cache.update(scene=scene,source=source,key=(wh,camera,clipping is not None),
+                         plates=(rgb,alpha,bg,zn,zb),
+                         loss=(clipping.near,clipping.rear) if clipping is not None else None)
     if s.register:
         from .evidence import register
         reg,zn,zb=register(image,scene,s,zn,zb)
@@ -197,31 +236,36 @@ def render(image,scene,s,limit=0,progress=lambda _:None,camera=False,*,diagnosti
     limit_f=max(float(rgb.max()),1.)
     fore=np.clip(fore/np.maximum(As[...,None],.012),0.,limit_f)
     del c_src
-    progress('估计独立光源的形状与可见光量')
-    corrections=isolated(bg,alpha,zb,bank)
-    if corrections:
-        bg=bg.copy()
-        for _,_,source,part in corrections:
-            bg[source]=np.maximum(0.,bg[source]-part)
     # Use an extended rear layer where a foreground can move away.
-    mask=np.ones_like(alpha)
-    bgnodes=_planes(zb,1-alpha,bank)
-    if bgnodes:
+    planes=_planes(zb,1-alpha,bank)
+    if planes:
         bg=_restore_tiles(bg,1-alpha,zb,bank)
-        far=_sheet(bg,mask,zb,bank,bgnodes,progress,'远层')
-        rear=far[:,:,:3]/np.maximum(far[:,:,3:],1.e-6)
-        for sl,df,_,_ in corrections:rear[sl]+=df
-        del far
+        if camera:
+            rear=accelerate.dispatch(bank,accelerate.rear_sheet,rear_sheet,bg,zb,bank,progress,planes,_weight,clipping)
+        else:
+            # Display RGB has already passed through an unknown tone curve.
+            # Do not assume sensor counts or fit a shot-noise likelihood.
+            far=accelerate.dispatch(bank,accelerate.sheet,_sheet,bg,np.ones_like(alpha),zb,bank,planes,progress,'远层')
+            rear=far[:,:,:3]/np.maximum(far[:,:,3:],1.e-6)
+            del far
     else:rear=rgb
-    del bg,zb,mask
+    del bg,zb
     fgnodes=_planes(zn,As,bank)
     if fgnodes:
         fore=_restore_tiles(fore,As,zn,bank)
-        f=_sheet(fore,As,zn,bank,fgnodes,progress,'近层')
+        f=accelerate.dispatch(bank,accelerate.sheet,_sheet,fore,As,zn,bank,fgnodes,progress,'近层',clipping)
         opacity=np.clip(f[:,:,3:],0,1)
         visible=f[:,:,:3]/np.maximum(f[:,:,3:],1.e-6)
         # A covariance of alpha and B cannot make visible light negative.
         # A hard edge lock would prevent genuine aperture disocclusion.
-        result=visible*opacity+np.maximum((1-opacity)*rear-c_dst,0)
-    else:result=rear
-    return np.clip(result,0,1),bank.stats
+        front=visible*opacity
+        back=np.maximum((1-opacity)*rear-c_dst,0)
+        result=front+back
+        if clipping is not None:clipping.combine(front.sum(2),back.sum(2))
+    else:
+        result=rear
+        if clipping is not None:clipping.combine(None,None)
+    # Carry over-range scene light to development. Only the linear DNG and
+    # the camera preview require the bounded representation.
+    if camera and unbounded:return np.maximum(result,0.),bank.stats
+    return (camera_range(result) if camera else np.clip(result,0,1)),bank.stats

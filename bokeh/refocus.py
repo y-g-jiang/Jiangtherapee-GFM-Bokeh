@@ -136,3 +136,55 @@ def nudge(image,r_src,r_dst,sigma,relative=.15,cut=.035,theta=0.,extra=.85):
            for d in (0.,cut)]
     ans=transfer(y,pairs,white_bounds(y.shape,sigma),extra=extra)
     return ans.image[pad:-pad,pad:-pad]
+
+
+def local_step(observed, valid, sources, target, sigma):
+    """Projected steps for mean_i ||P_i z - T y||², starting from z=y.
+
+    P_i is a possible capture pupil, T the requested one. The residual
+    gradient uses compact correlations, never division by a pupil's OTF.
+    This is an image-domain estimator, not the periodic SSE certificate in
+    transfer(). The noise threshold and stopping count are empirical.
+    """
+    import cv2
+    from scipy.signal import correlate2d
+
+    side=max(target.shape[-1],sources.shape[-1])
+    diameter=2*side-1
+    if diameter>min(observed.shape):
+        return np.zeros_like(observed),np.zeros_like(valid,dtype='uint8')
+    # Exclude invalid samples from the observation, not just the result.
+    # No accepted correction can draw from a censored pixel or another layer.
+    guard=cv2.erode(valid.astype('uint8'),np.ones((diameter,diameter),'uint8'),
+                    borderType=cv2.BORDER_CONSTANT,borderValue=0)
+    if not guard.any():return np.zeros_like(observed),guard
+
+    def centered(a):
+        return np.pad(a.astype('d')/a.sum(dtype='d'),(side-len(a))//2)
+    goal=centered(target)
+    normal=np.zeros((diameter,diameter),dtype='d')
+    kernel=np.zeros_like(normal)
+    for src in sources:
+        pupil=centered(src)
+        # P_i* P_i and P_i* (T-P_i), respectively, in convolution order.
+        normal+=correlate2d(pupil,pupil)
+        kernel+=correlate2d(goal-pupil,pupil)
+    normal/=len(sources)
+    kernel/=len(sources)
+    kernel[side-1,side-1]-=kernel.sum()
+    src=np.where(valid,observed,0.).astype('f')
+    first=cv2.filter2D(src,-1,kernel[::-1,::-1])*guard
+    noise=float(sigma)**2*np.sum(kernel*kernel)
+    power=cv2.boxFilter(first*first,-1,(diameter,diameter))
+    shrink=np.maximum(0.,1.-3.*noise/np.maximum(power,1.e-20)).astype('f')
+
+    # A unit step is non-expanding for normalized nonnegative pupils.
+    # Project each iterate into the observed local range. This prevents a
+    # flat area from acquiring either bright or dark sidelobes.
+    lo=cv2.erode(src,None)-src
+    hi=cv2.dilate(src,None)-src
+    delta=np.clip(first*shrink,lo,hi)
+    for _ in range(2):
+        gradient=first-guard*cv2.filter2D(delta,-1,normal)
+        delta=np.clip(delta+shrink*gradient,lo,hi)
+    return delta,guard

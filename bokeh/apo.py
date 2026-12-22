@@ -5,6 +5,7 @@ import json
 import subprocess
 from functools import lru_cache
 import numpy as np
+from numba import njit
 from .config import ROOT, NODE, LENSES, NO_WINDOW
 
 
@@ -38,23 +39,47 @@ def table(focus,aperture,H=48,J=48,K=16):
     return p.astype('f'),info
 
 
-def bundle(tab,field,count=32768):
-    """Mirrored, area-stratified quadrature. Return RGB x ray x (a,b,c,d,w)."""
-    if count%2 or count<2:raise ValueError('use an even ray count')
-    _,H,J,K,_=tab.shape
-    u=min(H-1,max(0.,field*(H-1)))
-    i=min(H-2,int(u))
-    p=(tab[:,i]*(i+1-u)+tab[:,i+1]*(u-i)).astype('f')
+@lru_cache(16)
+def _polar(J,K,count):
     ids=np.arange(count//2)
     angle=(ids*.6180339887498949%1)*(J-1)
     rho=np.sqrt((ids+.5)/len(ids))*(K-1)
     a=angle.astype(int)
     b=rho.astype(int)
-    s=(angle-a).astype('f')[None,:,None]
-    t=(rho-b).astype('f')[None,:,None]
-    v=(1-s)*(p[:,a,b]*(1-t)+p[:,a,b+1]*t)+s*(p[:,a+1,b]*(1-t)+p[:,a+1,b+1]*t)
-    result=np.concatenate([v,v],1)
-    result[:,len(ids):,1:4:2]*=-1
+    s=(angle-a).astype('f')
+    t=(rho-b).astype('f')
+    return a,b,s,t
+
+
+@njit(cache=True,nogil=True)
+def _mirror(p,a,b,s,t):
+    # Fuse four gathers, bilinear interpolation and reflection. The weights
+    # stay in the same order as the reference, including float32 rounding.
+    n=len(a)
+    result=np.empty((3,2*n,5),np.float32)
+    one=np.float32(1)
+    for c in range(3):
+        for j in range(n):
+            x,y=a[j],b[j]
+            u,v=s[j],t[j]
+            for k in range(5):
+                left=p[c,x,y,k]*(one-v)+p[c,x,y+1,k]*v
+                right=p[c,x+1,y,k]*(one-v)+p[c,x+1,y+1,k]*v
+                value=(one-u)*left+u*right
+                result[c,j,k]=value
+                result[c,n+j,k]=-value if k==1 or k==3 else value
+    return result
+
+
+def bundle(tab,field,count=32768):
+    """Mirrored, area-stratified quadrature. Return RGB x ray x (a,b,c,d,w)."""
+    if count%2 or count<2:raise ValueError('use an even ray count')
+    channels,H,J,K,terms=tab.shape
+    if channels!=3 or terms!=5 or min(H,J,K)<2:raise ValueError('invalid lens table')
+    u=min(H-1,max(0.,field*(H-1)))
+    i=min(H-2,int(u))
+    p=(tab[:,i]*(i+1-u)+tab[:,i+1]*(u-i)).astype('f')
+    result=_mirror(p,*_polar(J,K,count))
     result[...,4]/=result[...,4].sum(1,keepdims=True,dtype='d')
     return result
 
@@ -67,19 +92,32 @@ def rays(b,q,pitch,theta):
     return u*radial-v*tangent,v*radial+u*tangent,w
 
 
+@njit(cache=True,nogil=True)
+def _deposit(x,y,w,half,footprint):
+    side=2*half+1
+    accum=np.zeros((side,side),np.float64)
+    for k in range(len(x)):
+        X,Y=float(x[k]),float(y[k])
+        i,j=int(np.floor(X)),int(np.floor(Y))
+        u=min(1.,max(0.,(X-i-.5)/footprint+.5))
+        v=min(1.,max(0.,(Y-j-.5)/footprint+.5))
+        i+=half
+        j+=half
+        m=w[k]
+        accum[j,i]+=m*(1-u)*(1-v)
+        accum[j,i+1]+=m*u*(1-v)
+        accum[j+1,i]+=m*(1-u)*v
+        accum[j+1,i+1]+=m*u*v
+    return accum
+
+
 def raster(x,y,w,half,footprint=.4):
     """Mass-conserving pixel-area tent, centered pixel coordinate convention."""
-    if max(abs(x).max(),abs(y).max())>=half:raise ValueError('truncated PSF')
-    z=2*half+1
-    i=np.floor(x).astype(int)
-    j=np.floor(y).astype(int)
-    u=np.clip((x-i-.5)/footprint+.5,0,1)
-    v=np.clip((y-j-.5)/footprint+.5,0,1)
-    a=(j+half)*z+i+half
-    f=0.
-    for dx,cf in ((0,1-u),(1,u)):
-        for dy,rf in ((0,1-v),(z,v)):
-            f=f+np.bincount(a+dx+dy,w*cf*rf,minlength=z*z).reshape(z,z)
+    # Validate bounds before the compiled scatter, including NaN coordinates.
+    if x.ndim!=1 or x.shape!=y.shape or w.shape!=x.shape or not x.size or not footprint>0:
+        raise ValueError('invalid PSF samples')
+    if not (abs(x).max()<half and abs(y).max()<half):raise ValueError('truncated PSF')
+    f=_deposit(x,y,w,half,footprint)
     return f/f.sum()
 
 

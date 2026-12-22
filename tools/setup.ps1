@@ -1,8 +1,17 @@
-param([switch]$CPU,[switch]$DownloadResearchModel)
+param([switch]$CPU,[switch]$DownloadResearchModel,[string]$JtlArchive,[string]$JtlSource=$env:BOKEH_JTL)
 $ErrorActionPreference="Stop"
 Set-Location (Split-Path -Parent $PSScriptRoot)
 $root=(Get-Location).Path
 $homePath=Join-Path $root ".runtime"
+$localConfig=Join-Path $homePath 'local.env'
+$previous=@()
+if (Test-Path -LiteralPath $localConfig) {
+    $previous=@([IO.File]::ReadAllLines($localConfig))
+    if (!$JtlSource) {
+        $saved=$previous | Where-Object { $_ -match '^BOKEH_JTL=' } | Select-Object -Last 1
+        if ($saved) { $JtlSource=$saved.Substring(10) }
+    }
+}
 New-Item -ItemType Directory -Force -Path $homePath,"$homePath\tmp","$homePath\pip" | Out-Null
 $env:TMP="$homePath\tmp"
 $env:TEMP=$env:TMP
@@ -29,6 +38,19 @@ function Install-Repository {
     if((git -C $p rev-parse HEAD) -ne $Sha){throw "Unexpected version of $Project"}
 }
 Get-Command git,node | Out-Null
+if (!$JtlSource) {
+    $JtlSource=Join-Path $homePath 'jtl'
+    if (!(Test-Path -LiteralPath (Join-Path $JtlSource 'engine.py'))) {
+        Install-Repository "y-g-jiang/Jiangtherapee-To-Leica" "jtl" "f9db5d066d2b7682747abec02a80e1a6479c7d33"
+    }
+}
+if (!(Test-Path -LiteralPath (Join-Path $JtlSource 'adobe_input.py')) -or
+    !(Test-Path -LiteralPath (Join-Path $JtlSource 'engine.py')) -or
+    !(Test-Path -LiteralPath (Join-Path $JtlSource 'release_info.py')) -or
+    !(Select-String -LiteralPath (Join-Path $JtlSource 'release_info.py') -Quiet -SimpleMatch "VERSION='1.3.5'")) {
+    throw 'Set -JtlSource to the JTL 1.3.5 source directory with its assets.'
+}
+$env:BOKEH_JTL=(Resolve-Path -LiteralPath $JtlSource).Path
 if (-not (Test-Path ".venv\Scripts\python.exe")){
     $runtime=$null
     $installedVersions=(@(& py --list) -join ' ')
@@ -46,6 +68,9 @@ Invoke-Checked $python @('-m','pip','install','--index-url',"https://download.py
 Invoke-Checked $python @('-m','pip','install','-r','requirements.txt')
 Install-Repository "anvcor/lens-bench" "lens-bench" "e680eb120bc1a343a45c5dd838adaca3091b756b"
 Install-Repository "apple/ml-sharp" "ml-sharp" "aed6527499ef91cba3b54c18d49a870f25947190"
+$jtlArgs=@('tools\jtl_models.py','--folder',"$env:BOKEH_JTL\assets\vivid")
+if ($JtlArchive) { $jtlArgs+=@('--archive',$JtlArchive) }
+Invoke-Checked $python $jtlArgs
 $weights="$homePath\sharp.pt"
 if (-not (Test-Path $weights)){
     if(-not $DownloadResearchModel){
@@ -62,4 +87,6 @@ $env:TORCH_HOME="$homePath\cache\torch"
 Invoke-Checked $python @('-m','unittest','discover','-s','tests')
 Invoke-Checked $python @('tools\smoke.py')
 Invoke-Checked "$env:SystemRoot\Microsoft.NET\Framework64\v4.0.30319\csc.exe" @('/nologo','/target:winexe','/r:System.Windows.Forms.dll','/out:Jiangtherapee-Bokeh-Lab.exe','tools\Launcher.cs')
+$config=@($previous | Where-Object { $_ -notmatch '^BOKEH_JTL=' }) + "BOKEH_JTL=$env:BOKEH_JTL"
+[IO.File]::WriteAllLines($localConfig, [string[]]$config, [Text.UTF8Encoding]::new($false))
 Write-Host 'Ready. Open Jiangtherapee-Bokeh-Lab.exe.'
