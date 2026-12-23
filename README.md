@@ -4,6 +4,18 @@
 
 ## JGB vs ML-Bokeh
 
+### 实拍夜景 · 已经虚了的灯，怎样保住光斑轮廓？
+
+**左为 JGB 的 RAW 成片，中为 ML-Bokeh，右为手机原片解码。** 小米 17 Ultra 主摄，同一张 DNG 中央裁到等效 35 mm。两处局部均放大 2 倍。
+
+![夜景实拍。上排是相邻的两盏灯，下排是发丝后的路灯。左为 JGB RAW，中为 ML-Bokeh RGB，右为手机输入。](docs/comparison/night-lights.webp)
+
+看上排左边那盏小灯。手机已经把它拍成了一个小圆斑。JGB 先估计手机镜头把光摊开了多少，再按 35 AA 的光瞳重新分布这部分光。放大后的圆斑仍有清楚的外缘，旁边更亮的灯则保留了外晕。下排的路灯贴着发丝，灯心亮度和颜色也随 RAW 高光处理发生了变化。
+
+两边对焦距离和目标弥散量一致。JGB 还使用了线性 RAW，ML-Bokeh 使用从这张 DNG 解码的 RGB。[看只关闭光斑反演的对照，以及两边都用 RGB 的结果](docs/night-lights.md)。实拍没有同机位 35 AA 真值。
+
+### 模拟场景 · 与 35 AA 参考图对照
+
 从左到右是 **JGB（本项目）**、**[ML-Bokeh](https://github.com/nandometzger/ml-bokeh)** 和 **模拟 35 AA ƒ/2 参考图**。两边共用同一份 [Apple SHARP](https://github.com/apple/ml-sharp) 高斯和焦面。上排看全图，下排看白框内同一位置。点开图片可按原始像素看局部。
 
 **眼镜与发丝**　看镜框上沿和横过额头的几根细发。JGB 保留了更多独立的发丝和睫毛，ML-Bokeh 里相邻的细线连成了片。
