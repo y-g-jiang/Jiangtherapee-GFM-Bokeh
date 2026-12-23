@@ -25,3 +25,9 @@ RAW 流程由 [files.py](../bokeh/files.py) 调用 Adobe DNG Converter 生成未
 ## 验证
 
 安装完成后在仓库根目录执行 `.\.venv\Scripts\Activate.ps1`，接着运行 [实验说明](experiments.md) 中的命令。单层模拟和边界反例不需要私人照片。私有整图集的重放另需匹配的场景材料和 OpenEXR。桌面和手机的光学求解精度及推理模式不同，测速不能相互替代。
+
+## 镜头和模型来源
+
+[Lens Bench 的处方与追迹引擎](https://github.com/anvcor/lens-bench/tree/e680eb120bc1a343a45c5dd838adaca3091b756b)由 anvcor 发布。固定版本含 1,009 个镜头条目。默认 35 AA 在适用范围内使用有限距离追迹，其他处方或距离可能需要近似、外推或收窄入射角。条目数不代表逐支实物标定。参见 [Lens Bench 许可](https://github.com/anvcor/lens-bench/blob/e680eb120bc1a343a45c5dd838adaca3091b756b/LICENSE)和 [SHARP 模型条款](https://github.com/apple/ml-sharp/blob/aed6527499ef91cba3b54c18d49a870f25947190/LICENSE_MODEL)。
+
+[JTL 显影链路](jtl.md) · [JCam 实验版](mobile.md)
