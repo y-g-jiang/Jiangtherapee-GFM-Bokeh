@@ -308,8 +308,13 @@ class Editor(QMainWindow):
         credit.setToolTip(jtl.URL)
         row(s,label('JTL 显影','heading'),None,credit)
         self.lookMode=QComboBox()
+        external10=(jtl.JTL/'m9-profiles'/'M10-R.csv').is_file()
+        label10='M10-R   ·   外部响应' if external10 else 'M10-R   ·   固件双光源标定'
         for key,name in jtl.MODES.items():
-            self.lookMode.addItem({'m9':'M9   ·   KAF-18500','m10r':'M10-R   ·   估计响应'}.get(key,name),key)
+            self.lookMode.addItem({'m9':'M9   ·   KAF-18500','m10r':label10}.get(key,name),key)
+        self.lookMode.setItemData(self.lookMode.findData('m10r'),
+            '使用外部 M10-R.csv 的通道比例。' if external10 else
+            '用 M10-R 固件的 2850 K 和 6807 K 矩阵标定估计光谱。测光、SHARP 和 Large 共用同一响应。',Qt.ToolTipRole)
         if not jtl.available():self.lookMode.setCurrentIndex(self.lookMode.findData('off'))
         s.addWidget(self.lookMode)
         self.tone=QWidget()

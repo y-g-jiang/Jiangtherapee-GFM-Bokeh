@@ -185,6 +185,20 @@ class NativeTests(unittest.TestCase):
             self.assertEqual(tuple(studio.meters['m9'].camera.auto),(36873,16384,19720))
             self.assertTrue(np.all(rgb8(codes)==[149,150,151]))
 
+    def test_m10r_reference_body_before_relighting(self):
+        engine,_=jtl.native()
+        with tempfile.TemporaryDirectory() as td,patch.object(engine.m9.sp,'ROOT',Path(td)):
+            p=Photo(Path('gray.png'),np.full((96,128,3),.18,'f'),{})
+            studio=jtl.Studio(p)
+            codes,ev,*_=studio.develop(p.linear,p.linear,
+                jtl.Look(target='m10r',strength=0,auto_gain=False,chroma=0,shoulder=0))
+            self.assertEqual(ev,0)
+            cam=studio.meters['m10r'].camera
+            self.assertEqual(tuple(cam.auto),(949,256,374))
+            self.assertTrue(np.all(rgb8(codes)==[165,166,170]))
+            self.assertEqual(cam.profiles['target'],
+                '3f6f5f5db53d1476e95d6c15de513ecf3af35a1b774e573ae61f104c58fad89f')
+
     def test_reference_m9_and_reference_after_source_wb_change(self):
         engine,_=jtl.native()
         with tempfile.TemporaryDirectory() as td:

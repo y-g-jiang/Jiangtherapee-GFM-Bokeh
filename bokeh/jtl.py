@@ -72,7 +72,7 @@ def native():
     for path in (JTL_DEPS,JTL):
         if path and str(path) not in sys.path:
             sys.path.insert(0,str(path))
-    for name in ('engine','sensor','m9','m9_spectral','m9_awb','linear_dng',
+    for name in ('engine','sensor','m9','m9_spectral','m9_awb','m10r','linear_dng',
                  'capture','pipeline','highlights','adobe_input','raw_profile','adobe_highlights','darkroom','release_info','texture',
                  'raw_core','edge_sampling','full_speed','evidence_grid','auto_exposure'):
         module = sys.modules.get(name)
@@ -207,6 +207,10 @@ class Studio:
         engine,model=native()
         if target=='m9' and not hasattr(engine.m9.sp,'m9_response'):
             raise ValueError('当前 JTL 缺少 M9 机身 D65 标定。请重新运行 setup.cmd 或更新自选的 JTL 源码。')
+        if target=='m10r':
+            import m10r
+            if not hasattr(m10r,'firmware_response') or not hasattr(m10r,'CALIBRATION'):
+                raise ValueError('当前 JTL 缺少 M10-R 固件双光源和机身标定。请重新运行 setup.cmd 或更新自选的 JTL 源码。')
         spectral=target in SPECTRAL
         matrix=_basis(self.source,spectral)
         progress('JTL · 原片测光与'+MODES[target]+'显影')
