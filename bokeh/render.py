@@ -253,14 +253,11 @@ def render(image,scene,s,limit=0,progress=lambda _:None,camera=False,*,diagnosti
     planes=_planes(zb,1-alpha,bank)
     if planes:
         bg=_restore_tiles(bg,1-alpha,zb,bank)
-        if camera:
-            rear=accelerate.dispatch(bank,accelerate.rear_sheet,rear_sheet,bg,zb,bank,progress,planes,_weight,clipping)
-        else:
-            # Display RGB has already passed through an unknown tone curve.
-            # Do not assume sensor counts or fit a shot-noise likelihood.
-            far=accelerate.dispatch(bank,accelerate.sheet,_sheet,bg,np.ones_like(alpha),zb,bank,planes,progress,'远层')
-            rear=far[:,:,:3]/np.maximum(far[:,:,3:],1.e-6)
-            del far
+        # A nonnegative relative kernel can still have bright annuli.
+        # Estimate the *image* behind the source PSF instead. Decoded RGB
+        # uses the same positive update as a generalized KL fit, without
+        # sensor highlight recovery, inferred counts or a white-level lift.
+        rear=accelerate.dispatch(bank,accelerate.rear_sheet,rear_sheet,bg,zb,bank,progress,planes,_weight,clipping)
     else:rear=rgb
     del bg,zb
     fgnodes=_planes(zn,As,bank)

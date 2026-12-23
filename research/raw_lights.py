@@ -11,6 +11,7 @@ from bokeh.lights import inverse
 from bokeh.matching import phone
 from bokeh.optics import Settings
 from bokeh.transport import Transport
+from bokeh.fast import fast_fit
 
 
 def convolution(x, psfs):
@@ -60,9 +61,12 @@ def run(seed=190271, repeats=12):
             y = convolution(x,[actual]*3)
             dev = np.sqrt(y.clip(0)*rng.uniform(.00001,.0003)+rng.uniform(.0002,.003)**2)
             y = np.clip(y + rng.standard_normal(y.shape)*dev,0,1).astype('f')
-            goal = bank.target(q,f,a)[0]
+            goal,initial = bank.target(q,f,a)
             truth = camera_range(convolution(x,goal))
-            matched = bank.fitted(q,f,a)
+            # Preserve the historical TV-fit control independently of the
+            # current foreground coverage kernel.
+            matched = np.stack([fast_fit(p,t,h)[0] for p,t,h in
+                                zip(bank.source(q,f,a),goal,initial)])
             restored = lift(y)
             latent = inverse(restored,bank.source(q,f,a)[:1].mean(1),20)
             results = (convolution(y,matched),convolution(restored,matched),convolution(latent,goal))

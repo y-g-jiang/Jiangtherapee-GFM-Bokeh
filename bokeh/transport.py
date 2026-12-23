@@ -7,7 +7,6 @@ import cv2
 from .optics import trace,radii,pupil,DEFAULT_LENS,delta,shift
 from .apo import table,bundle,psfs,rays
 from .matching import design
-from .fast import fast_fit
 from .visibility import mobile_pair,optical_pair,covariance,marginal,blur
 
 
@@ -173,6 +172,13 @@ class Transport:
         return tuple(_rot(pupil(self.lens,field,v,1/self.pitch,h),theta) for v in (r,alt))
 
     def fitted(self,q,field,theta):
+        """Relative PSF for observed coverage and its premultiplied colour.
+
+        Inverting opacity independently of its colour would move the
+        silhouette. Keep both on the very same contracted pupil instead.
+        Optimizing total variation alone can carve a trough and a bright
+        annulus into this kernel even though it has unit mass and no negatives.
+        """
         key=(round(q,6),round(field,4),round(theta,5))
         if key in self._fits:return self._fits[key]
         src,dst=self.pair(q)
@@ -181,20 +187,11 @@ class Transport:
             h=np.stack([delta(1)]*3)
         elif max(abs(src),abs(dst))<.32:
             h=np.stack([delta(1)]*3)
+        elif abs(src)<.28:
+            h=self.forward(q,field,theta)
         else:
-            if abs(src)<.28:
-                h=self.forward(q,field,theta)
-            else:
-                t,seed=self.target(q,field,theta)
-                fam=self.source(q,field,theta)
-                k=[]
-                for p,T,S in zip(fam,t,seed):
-                    fit,hi,start=fast_fit(p,T,S,5 if self.preview else 12)
-                    self.stats.worst_tv=max(self.stats.worst_tv,hi)
-                    self.stats.before_tv=max(self.stats.before_tv,start)
-                    self.stats.matched+=1
-                    k.append(fit)
-                h=np.stack(k)
+            _,h=self.target(q,field,theta)
+            self.stats.matched+=len(h)
         if len(self._fits)>96:self._fits.pop(next(iter(self._fits)))
         self._fits[key]=h.astype('f')
         return self._fits[key]

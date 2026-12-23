@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1030 562" width="1030" height="562" role="img" aria-labelledby="title desc">
 <title id="title">GFM 在 13 张模拟图上的全图线性 PSNR 差值</title>
-<desc id="desc">两栏使用相同的横向比例。相对 ML-Bokeh 的平均提升 1.99 dB。相对输入的平均提升 0.49 dB，其中 4 张退步。</desc>
+<desc id="desc">两栏使用相同的横向比例。相对 ML-Bokeh 的平均提升 1.99 dB。相对输入的平均提升 0.50 dB，其中 4 张退步。</desc>
 <rect width="1030" height="562" rx="12" fill="#111d27"/>
 <g font-family="system-ui,'Microsoft YaHei','PingFang SC',sans-serif" font-size="15" fill="#e5ecf1">
 <text x="24" y="36" font-size="19" font-weight="bold">全图线性 PSNR 差值</text>
@@ -8,7 +8,7 @@
 <text x="270" y="36" font-size="18" font-weight="bold">GFM − ML-Bokeh</text>
 <text x="270" y="62" fill="#9bbefb">平均 +1.99　·　13 张改善</text>
 <text x="618" y="36" font-size="18" font-weight="bold">GFM − 保留输入</text>
-<text x="618" y="62" fill="#77dcca">平均 +0.49　·　9 张改善，4 张退步</text>
+<text x="618" y="62" fill="#77dcca">平均 +0.50　·　9 张改善，4 张退步</text>
 <path d="M24 80H1006 M24 253H1006" stroke="#4a5d6a"/>
 <g fill="#9cb4c6" font-size="13" text-anchor="middle">
 <path d="M276 87V511" stroke="#778d9c"/><text x="276" y="539">0</text>
@@ -22,43 +22,43 @@
 <path d="M962 87V511" stroke="#273b4a"/><text x="962" y="539">+10</text>
 </g>
 <text x="26" y="107">侧脸与街景</text>
-<rect x="276.00" y="96" width="96.30" height="12" rx="2" fill="#92bafa"/><text x="481" y="107" text-anchor="end" fill="#92bafa" font-family="Consolas,monospace" font-size="16">+5.47</text>
-<rect x="786.00" y="96" width="147.50" height="12" rx="2" fill="#68d5bf"/><text x="1001" y="107" text-anchor="end" fill="#68d5bf" font-family="Consolas,monospace" font-size="16">+8.38</text>
+<rect x="276.00" y="96" width="91.40" height="12" rx="2" fill="#92bafa"/><text x="481" y="107" text-anchor="end" fill="#92bafa" font-family="Consolas,monospace" font-size="16">+5.19</text>
+<rect x="786.00" y="96" width="142.60" height="12" rx="2" fill="#68d5bf"/><text x="1001" y="107" text-anchor="end" fill="#68d5bf" font-family="Consolas,monospace" font-size="16">+8.10</text>
 <text x="26" y="139">逆光绒毛与灯串</text>
-<rect x="276.00" y="128" width="13.43" height="12" rx="2" fill="#92bafa"/><text x="481" y="139" text-anchor="end" fill="#92bafa" font-family="Consolas,monospace" font-size="16">+0.76</text>
-<rect x="786.00" y="128" width="41.47" height="12" rx="2" fill="#68d5bf"/><text x="1001" y="139" text-anchor="end" fill="#68d5bf" font-family="Consolas,monospace" font-size="16">+2.36</text>
+<rect x="276.00" y="128" width="14.21" height="12" rx="2" fill="#92bafa"/><text x="481" y="139" text-anchor="end" fill="#92bafa" font-family="Consolas,monospace" font-size="16">+0.81</text>
+<rect x="786.00" y="128" width="42.25" height="12" rx="2" fill="#68d5bf"/><text x="1001" y="139" text-anchor="end" fill="#68d5bf" font-family="Consolas,monospace" font-size="16">+2.40</text>
 <text x="26" y="171">眼镜与草地</text>
-<rect x="276.00" y="160" width="55.95" height="12" rx="2" fill="#92bafa"/><text x="481" y="171" text-anchor="end" fill="#92bafa" font-family="Consolas,monospace" font-size="16">+3.18</text>
-<rect x="786.00" y="160" width="86.21" height="12" rx="2" fill="#68d5bf"/><text x="1001" y="171" text-anchor="end" fill="#68d5bf" font-family="Consolas,monospace" font-size="16">+4.90</text>
+<rect x="276.00" y="160" width="54.67" height="12" rx="2" fill="#92bafa"/><text x="481" y="171" text-anchor="end" fill="#92bafa" font-family="Consolas,monospace" font-size="16">+3.11</text>
+<rect x="786.00" y="160" width="84.93" height="12" rx="2" fill="#68d5bf"/><text x="1001" y="171" text-anchor="end" fill="#68d5bf" font-family="Consolas,monospace" font-size="16">+4.83</text>
 <text x="26" y="203">树荫下的半身像</text>
-<rect x="276.00" y="192" width="19.55" height="12" rx="2" fill="#92bafa"/><text x="481" y="203" text-anchor="end" fill="#92bafa" font-family="Consolas,monospace" font-size="16">+1.11</text>
-<rect x="786.00" y="192" width="37.22" height="12" rx="2" fill="#68d5bf"/><text x="1001" y="203" text-anchor="end" fill="#68d5bf" font-family="Consolas,monospace" font-size="16">+2.12</text>
+<rect x="276.00" y="192" width="20.04" height="12" rx="2" fill="#92bafa"/><text x="481" y="203" text-anchor="end" fill="#92bafa" font-family="Consolas,monospace" font-size="16">+1.14</text>
+<rect x="786.00" y="192" width="37.71" height="12" rx="2" fill="#68d5bf"/><text x="1001" y="203" text-anchor="end" fill="#68d5bf" font-family="Consolas,monospace" font-size="16">+2.14</text>
 <text x="26" y="235">室内逆光</text>
-<rect x="276.00" y="224" width="10.59" height="12" rx="2" fill="#92bafa"/><text x="481" y="235" text-anchor="end" fill="#92bafa" font-family="Consolas,monospace" font-size="16">+0.60</text>
-<rect x="786.00" y="224" width="39.46" height="12" rx="2" fill="#68d5bf"/><text x="1001" y="235" text-anchor="end" fill="#68d5bf" font-family="Consolas,monospace" font-size="16">+2.24</text>
+<rect x="276.00" y="224" width="9.71" height="12" rx="2" fill="#92bafa"/><text x="481" y="235" text-anchor="end" fill="#92bafa" font-family="Consolas,monospace" font-size="16">+0.55</text>
+<rect x="786.00" y="224" width="38.59" height="12" rx="2" fill="#68d5bf"/><text x="1001" y="235" text-anchor="end" fill="#68d5bf" font-family="Consolas,monospace" font-size="16">+2.19</text>
 <text x="26" y="281">细绳与字牌</text>
-<rect x="276.00" y="270" width="36.36" height="12" rx="2" fill="#92bafa"/><text x="481" y="281" text-anchor="end" fill="#92bafa" font-family="Consolas,monospace" font-size="16">+2.07</text>
-<rect x="739.19" y="270" width="46.81" height="12" rx="2" fill="#ffb98a"/><text x="1001" y="281" text-anchor="end" fill="#ffb98a" font-family="Consolas,monospace" font-size="16">-2.66</text>
+<rect x="276.00" y="270" width="37.13" height="12" rx="2" fill="#92bafa"/><text x="481" y="281" text-anchor="end" fill="#92bafa" font-family="Consolas,monospace" font-size="16">+2.11</text>
+<rect x="739.95" y="270" width="46.05" height="12" rx="2" fill="#ffb98a"/><text x="1001" y="281" text-anchor="end" fill="#ffb98a" font-family="Consolas,monospace" font-size="16">-2.62</text>
 <text x="26" y="313">暗色球与遮挡</text>
-<rect x="276.00" y="302" width="25.50" height="12" rx="2" fill="#92bafa"/><text x="481" y="313" text-anchor="end" fill="#92bafa" font-family="Consolas,monospace" font-size="16">+1.45</text>
-<rect x="705.71" y="302" width="80.29" height="12" rx="2" fill="#ffb98a"/><text x="1001" y="313" text-anchor="end" fill="#ffb98a" font-family="Consolas,monospace" font-size="16">-4.56</text>
+<rect x="276.00" y="302" width="26.50" height="12" rx="2" fill="#92bafa"/><text x="481" y="313" text-anchor="end" fill="#92bafa" font-family="Consolas,monospace" font-size="16">+1.51</text>
+<rect x="706.70" y="302" width="79.30" height="12" rx="2" fill="#ffb98a"/><text x="1001" y="313" text-anchor="end" fill="#ffb98a" font-family="Consolas,monospace" font-size="16">-4.51</text>
 <text x="26" y="345">灯串与前景球</text>
-<rect x="276.00" y="334" width="33.81" height="12" rx="2" fill="#92bafa"/><text x="481" y="345" text-anchor="end" fill="#92bafa" font-family="Consolas,monospace" font-size="16">+1.92</text>
-<rect x="786.00" y="334" width="26.81" height="12" rx="2" fill="#68d5bf"/><text x="1001" y="345" text-anchor="end" fill="#68d5bf" font-family="Consolas,monospace" font-size="16">+1.52</text>
+<rect x="276.00" y="334" width="34.62" height="12" rx="2" fill="#92bafa"/><text x="481" y="345" text-anchor="end" fill="#92bafa" font-family="Consolas,monospace" font-size="16">+1.97</text>
+<rect x="786.00" y="334" width="27.61" height="12" rx="2" fill="#68d5bf"/><text x="1001" y="345" text-anchor="end" fill="#68d5bf" font-family="Consolas,monospace" font-size="16">+1.57</text>
 <text x="26" y="377">玻璃与斜光</text>
-<rect x="276.00" y="366" width="45.04" height="12" rx="2" fill="#92bafa"/><text x="481" y="377" text-anchor="end" fill="#92bafa" font-family="Consolas,monospace" font-size="16">+2.56</text>
-<rect x="786.00" y="366" width="42.63" height="12" rx="2" fill="#68d5bf"/><text x="1001" y="377" text-anchor="end" fill="#68d5bf" font-family="Consolas,monospace" font-size="16">+2.42</text>
+<rect x="276.00" y="366" width="44.95" height="12" rx="2" fill="#92bafa"/><text x="481" y="377" text-anchor="end" fill="#92bafa" font-family="Consolas,monospace" font-size="16">+2.55</text>
+<rect x="786.00" y="366" width="42.54" height="12" rx="2" fill="#68d5bf"/><text x="1001" y="377" text-anchor="end" fill="#68d5bf" font-family="Consolas,monospace" font-size="16">+2.42</text>
 <text x="26" y="409">发光点与纱线</text>
-<rect x="276.00" y="398" width="24.97" height="12" rx="2" fill="#92bafa"/><text x="481" y="409" text-anchor="end" fill="#92bafa" font-family="Consolas,monospace" font-size="16">+1.42</text>
-<rect x="786.00" y="398" width="27.73" height="12" rx="2" fill="#68d5bf"/><text x="1001" y="409" text-anchor="end" fill="#68d5bf" font-family="Consolas,monospace" font-size="16">+1.58</text>
+<rect x="276.00" y="398" width="27.34" height="12" rx="2" fill="#92bafa"/><text x="481" y="409" text-anchor="end" fill="#92bafa" font-family="Consolas,monospace" font-size="16">+1.55</text>
+<rect x="786.00" y="398" width="30.10" height="12" rx="2" fill="#68d5bf"/><text x="1001" y="409" text-anchor="end" fill="#68d5bf" font-family="Consolas,monospace" font-size="16">+1.71</text>
 <text x="26" y="441">交叉丝线</text>
-<rect x="276.00" y="430" width="33.40" height="12" rx="2" fill="#92bafa"/><text x="481" y="441" text-anchor="end" fill="#92bafa" font-family="Consolas,monospace" font-size="16">+1.90</text>
-<rect x="786.00" y="430" width="11.25" height="12" rx="2" fill="#68d5bf"/><text x="1001" y="441" text-anchor="end" fill="#68d5bf" font-family="Consolas,monospace" font-size="16">+0.64</text>
+<rect x="276.00" y="430" width="34.35" height="12" rx="2" fill="#92bafa"/><text x="481" y="441" text-anchor="end" fill="#92bafa" font-family="Consolas,monospace" font-size="16">+1.95</text>
+<rect x="786.00" y="430" width="12.19" height="12" rx="2" fill="#68d5bf"/><text x="1001" y="441" text-anchor="end" fill="#68d5bf" font-family="Consolas,monospace" font-size="16">+0.69</text>
 <text x="26" y="473">绳网与字牌</text>
-<rect x="276.00" y="462" width="29.36" height="12" rx="2" fill="#92bafa"/><text x="481" y="473" text-anchor="end" fill="#92bafa" font-family="Consolas,monospace" font-size="16">+1.67</text>
-<rect x="750.24" y="462" width="35.76" height="12" rx="2" fill="#ffb98a"/><text x="1001" y="473" text-anchor="end" fill="#ffb98a" font-family="Consolas,monospace" font-size="16">-2.03</text>
+<rect x="276.00" y="462" width="31.48" height="12" rx="2" fill="#92bafa"/><text x="481" y="473" text-anchor="end" fill="#92bafa" font-family="Consolas,monospace" font-size="16">+1.79</text>
+<rect x="752.37" y="462" width="33.63" height="12" rx="2" fill="#ffb98a"/><text x="1001" y="473" text-anchor="end" fill="#ffb98a" font-family="Consolas,monospace" font-size="16">-1.91</text>
 <text x="26" y="505">高反差围栏</text>
-<rect x="276.00" y="494" width="30.73" height="12" rx="2" fill="#92bafa"/><text x="481" y="505" text-anchor="end" fill="#92bafa" font-family="Consolas,monospace" font-size="16">+1.75</text>
-<rect x="601.33" y="494" width="184.67" height="12" rx="2" fill="#ffb98a"/><text x="1001" y="505" text-anchor="end" fill="#ffb98a" font-family="Consolas,monospace" font-size="16">-10.49</text>
+<rect x="276.00" y="494" width="29.91" height="12" rx="2" fill="#92bafa"/><text x="481" y="505" text-anchor="end" fill="#92bafa" font-family="Consolas,monospace" font-size="16">+1.70</text>
+<rect x="600.51" y="494" width="185.49" height="12" rx="2" fill="#ffb98a"/><text x="1001" y="505" text-anchor="end" fill="#ffb98a" font-family="Consolas,monospace" font-size="16">-10.54</text>
 </g>
 </svg>

@@ -45,7 +45,7 @@ $$\min_{j,u}[\langle d,t_u\rangle+\langle v,p_{ju}\rangle]-\langle d,b\rangle-
 | research.guard | 120 组，含 60 组偏离设计的光瞳 | 形状误差 0.03605 → 0.027505，104 组改善，其余不变 |
 | research.pairing | 同一组 120 个输入，比较两种约束的可证收益 | 联合约束被选中 27 次，形状误差进一步降至 0.027264，计入光量后为 0.301585 |
 | research.colour | 48 组单色、混色和全白藏色灯 | 在 24 组单色灯上可部分恢复色道，16 组混色或藏色样本未外推 |
-| research.primes | 单平面彩色模拟，焦前焦后、两种拍摄光圈、三种指示误差 | 标称 f/4→2，焦后比原片提升 10.31 dB，焦前提升 2.25 dB。f/2.8 高报 13% 的一组焦前图比保留输入差 0.06 dB |
+| research.primes | 单平面彩色模拟，焦前焦后、两种拍摄光圈、三种指示误差 | 远层反演版，标称 f/4→2，焦后比原片提升 10.79 dB，焦前提升 2.34 dB。12 组中提升最少的是 f/2.8 高报 13% 的焦前图，提升 0.79 dB |
 
 ~~~powershell
 python -m unittest discover -s tests

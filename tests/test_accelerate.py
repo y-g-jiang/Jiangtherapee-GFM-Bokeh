@@ -118,6 +118,6 @@ class GpuParity(unittest.TestCase):
         np.testing.assert_allclose(gpu.sheet(*args,b),expected,atol=1.e-5)
         valid=expected[...,3]>.01
         np.testing.assert_allclose(a.near[valid],b.near[valid],atol=.0002)
-        # Non-camera input bypasses sensor inversion and occupancy.
+        # The generic sheet integrator also supports unmasked convolution.
         args=self.image,np.ones_like(self.alpha),self.depth,Bank(),self.nodes,lambda _:None,'远层'
         np.testing.assert_allclose(gpu.sheet(*args),_sheet(*args),atol=1.e-5)
