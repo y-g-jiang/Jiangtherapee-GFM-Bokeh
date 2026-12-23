@@ -2,7 +2,25 @@
 
 **给已有散景的照片换镜头。** 一张手机夜景里，路灯已经有了宽度，头发边缘也已经混入背景光。想得到 Leica APO-Summicron-M 35 mm f/2 ASPH.（35 AA）全开的效果，需要知道第一次曝光留下了什么，以及目标镜头会让哪些光线到达同一个像素。
 
-[ML-Bokeh](https://github.com/nandometzger/ml-bokeh) 和本项目都使用 [Apple SHARP](https://github.com/apple/ml-sharp) 从单图预测三维高斯。两条路线的分歧发生在预测之后。
+## JGB vs ML-Bokeh
+
+从左到右是 **JGB（本项目）**、**[ML-Bokeh](https://github.com/nandometzger/ml-bokeh)** 和 **模拟 35 AA ƒ/2 参考图**。两边共用同一份 [Apple SHARP](https://github.com/apple/ml-sharp) 高斯和焦面。上排看全图，下排看白框内同一位置。点开图片可按原始像素看局部。
+
+**眼镜与发丝**　看镜框上沿和横过额头的几根细发。JGB 保留了更多独立的发丝和睫毛，ML-Bokeh 里相邻的细线连成了片。
+
+![侧脸与街景。上排为全图，下排为同一只眼睛、镜框和发丝的原尺寸裁切。](docs/comparison/full-validation2.webp)
+
+**前景细绳**　沿着字母 C 上的斜线往下看。ML-Bokeh 里绳子几乎消失了。JGB 保留了交叉关系，但绳子与字母相交处仍有重影。
+
+![细绳穿过 CAFE 字牌。左为 JGB，中为 ML-Bokeh，右为模拟 35 AA。](docs/comparison/fresh-16.webp)
+
+**逆光绒毛与灯斑**　JGB 能分出头顶几缕绒毛。看右侧参考图的黄灯和蓝灯，两种方法都损失了亮度和颜色，JGB 的光斑中心还出现了暗点。
+
+![头顶逆光绒毛和两盏离焦灯。右侧参考图中的光斑更亮，颜色更饱满。](docs/comparison/fiber-full-train2.webp)
+
+[浏览全部 13 组对比图](docs/comparison/README.md) · [两边都失焦的围栏](docs/comparison/test-11.webp) · [对照设置与逐图数据](docs/ml-bokeh.md)
+
+## 两种方法如何改变景深
 
 | | ML-Bokeh | GFM Bokeh |
 |---|---|---|
