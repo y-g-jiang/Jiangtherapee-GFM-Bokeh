@@ -1,43 +1,75 @@
-# Jiangtherapee-GFM-Bokeh
+# Jiangtherapee GFM Bokeh
 
-**Jiangtherapee Bokeh Lab** 是一个从单张照片换光圈、模拟镜头和轻微移焦的研究项目。可以直接输入已有明显散景的照片。默认目标为 Leica APO-Summicron-M 35 mm f/2 ASPH.（35 AA）全开，保留原构图。切换目标镜头改变的是光学响应，不会自动裁切或更换透视。
+**给已有散景的照片换镜头。** 一张手机夜景里，路灯已经有了宽度，头发边缘也已经混入背景光。想得到 Leica APO-Summicron-M 35 mm f/2 ASPH.（35 AA）全开的效果，需要知道第一次曝光留下了什么，以及目标镜头会让哪些光线到达同一个像素。
 
-[JTL 显影链路](docs/jtl.md) · [数学推导](docs/inference.md) · [模拟、失败样例和小网络对照](docs/experiments.md) · [JCam 实验版构建](docs/mobile.md)
+[ML-Bokeh](https://github.com/nandometzger/ml-bokeh) 和本项目都使用 [Apple SHARP](https://github.com/apple/ml-sharp) 从单图预测三维高斯。两条路线的分歧发生在预测之后。
 
-**当前限制**　人物轮廓与远景交界处仍可能有明显的抠像感，尤其是逆光耳廓、细发和紧邻强光的边缘。请在全尺寸下核对这些区域。Large 需要另外配置推理程序和权重，默认安装提供 SHARP。
+| | ML-Bokeh | GFM Bokeh |
+|---|---|---|
+| 画面细节从哪里来 | 每个视点都从三维高斯重新渲染 | 可见细节优先沿用原片，高斯提供前后层、覆盖率和被遮挡区域的线索 |
+| 怎么改变光圈 | 在圆形光瞳上移动虚拟相机，对齐焦面后平均 | 同时估计拍摄镜头和目标镜头的点扩散函数，计算已有光斑还应怎样变化 |
+| 怎么处理轮廓 | 每个视点独立判断三维可见性，能表达多层遮挡 | 对同一条光线联合计算前景遮挡与背景亮度，在两层内分配原片的光 |
+| 适合研究的问题 | 多视点、连续移焦、复杂遮挡 | 保持原构图和纹理，模拟具体镜头的场边光斑、色边与焦前焦后差异 |
 
-## 在 Windows 上使用
+## 同一份高斯，两种渲染结果
 
-准备 64 位 Python 3.10 或 3.11（含 py 启动器）、Git、Node.js 和支持 CUDA 12.4 的 NVIDIA 显卡驱动。RAW 另需本机安装 Adobe DNG Converter。CPU 模式可通过 `setup.cmd -CPU` 选择，未经完整耗时评估。
+13 个模拟场景各预测一次。两边共用拍摄图、焦点、模拟对焦距离和三维尺度。ML-Bokeh 每图积分 512 个视点。主对照还为它匹配了弥散量、主点和输出取整方式。目标是同一场景独立渲染的 35 AA 画面。全图按线性 RGB 计算 PSNR，按图等权平均，单位为 dB，越高越好。
 
-~~~powershell
-git clone https://github.com/y-g-jiang/Jiangtherapee-GFM-Bokeh.git
-cd Jiangtherapee-GFM-Bokeh
-.\setup.cmd
-.\Jiangtherapee-Bokeh-Lab.exe
-~~~
+| 场景 | 保留输入 | ML-Bokeh 对齐后 | GFM | GFM 相对 ML-Bokeh |
+|---|---:|---:|---:|---:|
+| 5 张人像 | 32.04 | 33.82 | **36.04** | +2.23 |
+| 8 张物件 | **30.88** | 27.34 | 29.18 | +1.84 |
+| 13 张合计 | 31.33 | 29.83 | **31.82** | **+1.99** |
 
-安装脚本在仓库内建立独立环境，固定依赖的源码版本，询问是否下载 SHARP 研究模型，首次安装会获取[配套的 JTL 1.3.5 源码](https://github.com/y-g-jiang/Jiangtherapee-To-Leica/tree/f9db5d066d2b7682747abec02a80e1a6479c7d33)（可用 `-JtlSource` 指定已有副本），缺失的显影权重沿用 1.3.4 便携包，检查模型摘要、单元测试及镜头库，再生成启动器。请先阅读 [Apple 模型使用条款](https://github.com/apple/ml-sharp/blob/aed6527499ef91cba3b54c18d49a870f25947190/LICENSE_MODEL)。从已有环境运行可使用 `python -m bokeh.launch`。本机路径可在 `.runtime/local.env` 中用每行一个 `键=值` 配置，支持 BOKEH_HOME、BOKEH_LENSES、BOKEH_SHARP_WEIGHTS、BOKEH_ADC、BOKEH_NODE、BOKEH_PYTHON、BOKEH_JTL 和 BOKEH_JTL_DEPS。启动日志为运行目录下的 last-session.log。
+![每张图相对 ML-Bokeh 和保留输入的 PSNR 差值。13 张均高于对齐后的 ML-Bokeh，4 张低于输入，其中高反差围栏低 10.49 dB。](docs/ml-bokeh-deltas.svg)
 
-1. 打开或拖入 JPEG、PNG、WebP 或受支持的 RAW。首次加载 SHARP 时会显示阶段和已用时间，顺序读权重时还显示进度及速度。先核对拍摄时的实际焦距、当前构图的等效焦距和光圈。缺少 EXIF 时界面会提醒，初值偏向手机主摄中央裁切。
-2. 若知道原焦点，先点选它，再按“以当前点作为原拍摄焦面”。鼻尖对焦想改到眼睛时，可从鼻尖往远处微调，也可直接点眼睛。近、远按钮每次改变 0.01 屈光度，约 0.65 m 处相当于 4 mm。距离取自单图估计，会有偏差。
-3. 展开“输入镜头与口径蚀”可选择拍摄处方、输入可信度和瞳孔截切。只有已知独立拍摄距离且使用通用手机源核时，才启用基于画面边缘的尺度校准。距离未知时保持“从画面估计”。
-4. 搜索目标镜头，调整光圈和处方结构。滚轮放大，左右分割比较，按住空格查看原片。预览采用较少的光线和较低的图像分辨率。导出时将重新计算全图。
-5. 右栏「JTL 显影」默认 M9，可切换 M10-R、徕卡生动或仅光学。高光压缩默认为 50%，重置时也回到 50%。各百分比都可以拖动滑杆或输入数字，按 1% 同步。M9 和 M10-R 的局部重打光降至 0% 时仍保留相机显影。左右对比始终使用同一显影设置和原片测光，观察虚化前后的变化。
-6. 用 Ctrl+S 保存。默认只导出全尺寸 JPEG，质量为 90，采用 4:4:4 色度采样。可在右栏「导出格式」处切换格式，用滑杆或数字框设置 JPEG 质量（1–100）。启用 JTL 时还可选 16 位 TIFF 或 16 位 PNG，以上均嵌入 sRGB。仅光学模式支持 JPEG 和 PNG。RAW 原构图还可另存三通道线性 DNG，只含光学结果，供独立显影。原片路径禁止覆盖。
+**侧脸与街景**比对齐后的 ML-Bokeh 高 5.47 dB，**逆光绒毛与灯串**只高 0.76 dB。全图分数无法证明耳廓、细发或透明物体已经处理好。更严格的自检是和保留输入比较。GFM 有 9 张改善，另 4 张退步。高反差围栏从输入的 30.67 dB 降到 20.17 dB，是最明显的失败。
 
-RAW 流程由 [files.py](bokeh/files.py) 调用 Adobe DNG Converter 生成未压缩的 Linear Raw，按相机黑白电平转为线性数据，在相机三通道上渲染。色彩优先使用原始 RAW 中的相机矩阵，其次读取转换件中的 Embedded 原机配置，最后回退到 ADC 矩阵。窗口右下角显示本张照片所用的来源。JTL 直接接收浮点图像。仅在导出 DNG 时由 Adobe 重新封装、重建预览，重新读取主图逐点比较量化值，核对方向及关键颜色标签，通过后才提交文件。输出已去马赛克，不能还原成原始 CFA。当前要求可识别的 16 位三通道布局，只验证过有限样机。编辑器的快速色彩预览可能和其他显影器不同。
+这些是参与过开发的模拟图。目标镜头已知，且与 GFM 的镜头模型有关。结果不能外推到真机盲测，也不能分离原片纹理、镜头处方和遮挡算法各自贡献的分数。[逐图数据、四种 ML-Bokeh 对照与误差分析](docs/ml-bokeh.md) · [统计原表](docs/ml-bokeh-benchmark.json) · [评测代码](research/compare_mlbokeh.py)
 
-## 从一次曝光推到另一次曝光
+## 为什么已经虚的灯容易越做越软
 
-- [SHARP](https://github.com/apple/ml-sharp) 预测椭球。[局部分层](bokeh/scene.py) 按深度顺序投影，在轮廓两侧寻找有支撑的深度间隙，再逐像素累积前后两层。高分辨率可见纹理取自原片，遮挡后方只能估计。
-- [镜头传递](bokeh/transport.py) 分开建模拍摄和目标光瞳。源核可以是带口径蚀与半径误差的手机模型，或指定镜头。目标随场点、颜色、焦前焦后变化。默认 35 AA 的常用距离有专门的有限距离追迹。另有通用近似与计算半径上限，界面会显示外推或收窄提示。
-- [分层渲染](bokeh/render.py) 估计同一光瞳位置上遮挡与背景的相关性。RAW 先在相机通道估计截白处的颜色。在远层散景扩大的区域，按相同的光学模型反推局部非负辐亮度，再用目标镜头成像。近层和已显影照片仍用相对传递核。桌面出图不检测或计数灯芯。预览与全图统一按输入分辨率限制可恢复的模糊半径。轻微回焦通过[局部光学求解](bokeh/refocus.py)恢复纹理，剔除跨越饱和与遮挡区域的滤波支撑，并约束亮度不超出邻域范围。已严重失焦的区域保留原有模糊。
-- [RAW 方法与对照](docs/raw-transfer.md) 说明当前实验实现的假设与退步样例。单图无法唯一确定丢失的频率、完全饱和的能量和被遮挡的纹理。
-- [小网络实验](research/policy.py) 以四个光学重渲染结果监督离焦倍率。物件和人像表现不一致，未接入默认成片。几何使用冻结的 SHARP。显影可选 JTL 的局部重打光或徕卡生动模型。数学实验中的线性规划、反例和整块否决检查用于离线研究。
+设场景点和焦面的距离分别为 $z,z_f$。在[平移相机并补偿主点的模型](https://github.com/nandometzger/ml-bokeh/blob/b0e6f6b6f3b0210840dce6c883fb7eb5dc215940/src/sharp/utils/bokeh_renderer.py#L185-L278)里，光瞳上的位移 $\mathbf u$ 引起像点平移
 
-固定的 [Lens Bench 版本](https://github.com/anvcor/lens-bench/tree/e680eb120bc1a343a45c5dd838adaca3091b756b) 有 1,009 个镜头条目。通用追迹需在部分处方的画面边缘收窄入射角，不能据此声称已标定每一支实物。镜头库与引擎由 anvcor 发布，见[其许可](https://github.com/anvcor/lens-bench/blob/e680eb120bc1a343a45c5dd838adaca3091b756b/LICENSE)。模型、镜头库、第三方软件、JCam 基包、个人照片及实验权重均不在本仓库。
+$$
+\Delta\mathbf x = f_{\rm px}\,\mathbf u\left(\frac{1}{z_f}-\frac{1}{z}\right).
+$$
 
-## 验证
+焦面上的像点保持不动。离焦点随光瞳位置展开。对一个已经离焦的局部平面，设清晰辐亮度为 $x$，拍摄和目标点扩散函数分别为 $p_s,p_t$，观测为 $y$。忽略噪声和遮挡时，
 
-安装完成后在仓库根目录执行 `.\.venv\Scripts\Activate.ps1`，接着运行 [实验说明](docs/experiments.md) 中的命令。单层模拟和边界反例不需要私人照片。私有整图集的重放另需匹配的场景材料和 OpenEXR。桌面和手机的光学求解精度及推理模式不同，测速不能相互替代。
+$$
+y=p_s*x,\qquad y_t=p_t*x,\qquad p_t*y=(p_t*p_s)*x.
+$$
+
+以均匀圆盘为例，半径 $r$ 在任一轴上的方差为 $r^2/4$。从 ƒ/4 换到 ƒ/2，理想半径由 $r$ 变为 $2r$。直接在输入上叠加目标圆盘，标准差会达到目标的 $\sqrt{5}/2$ 倍，**多出 11.8%**。这个例子说明重复卷积的代价。ML-Bokeh 会重建场景，不能用这个数字代替它的实测误差。
+
+### 从一个拍摄光斑变成另一个光斑
+
+只补足方差给出的半径是 $\sqrt{r_t^2-r_s^2}$。这能约束光斑的宽度，无法同时保证边缘、猫眼形状和内部亮度。GFM 在不同视场、颜色与物距上分别求核。设 $\mathcal P_s$ 是一组可能的拍摄核，$h$ 是要施加的变化。局部目标为
+
+$$
+\min_{h\geq 0,\ \sum_i h_i=1}\quad
+\max_{p\in\mathcal P_s}\ \frac12\big\|p*h-p_t\big\|_1 .
+$$
+
+这个量有直接的亮度意义。若场景满足 $0\leq x\leq M$，两核相减后总和为零，正负质量各等于一半的绝对值和。因此任何一个像素的误差都不超过 $M\|p*h-p_t\|_1/2$。界限限于给定的核、单层和线性成像假设。[近似求解器](bokeh/fast.py)把候选投影到非负、和为一的集合，计算完整卷积尾部，仅在最坏误差下降时替换初值。
+
+对于线性 RAW，远层散景需要扩大时，[另一条路径](bokeh/lights.py)在重叠区域内先估计非负辐亮度，再通过目标镜头积分。灯、文字和反光共用这一计算。上表使用 8 位 RGB，**没有测量 RAW 恢复或 JTL 显影的收益**。
+
+### 为什么发丝旁边会多一圈亮边
+
+同一条光线上的前景覆盖率记作 $\alpha$，后方辐亮度为 $B$。对光瞳取平均，能穿过前景的背景光是
+
+$$
+\mathbb E[(1-\alpha)B]=(1-\mathbb E[\alpha])\,\mathbb E[B]-\operatorname{Cov}(\alpha,B).
+$$
+
+如果前景恰好挡住最亮的那些光线，协方差为正。把背景和遮罩分开模糊再相乘，就会放进过多背景光。GFM 在[同一光瞳位置采样两层](bokeh/visibility.py)，[分配原片颜色](bokeh/plates.py)时计入拍摄协方差，[合成](bokeh/render.py)时再减去目标协方差。两次曝光的可见性可以不同。
+
+两层近似仍可能把细绳、透明边缘和远景压到同一层。原片已经丢失的频率、完全截白的光源能量和被彻底遮住的纹理也无法由单张照片唯一确定。[可辨识性与反例](docs/inference.md) · [RAW 传递与失败样例](docs/raw-transfer.md) · [早期消融](docs/experiments.md)
+
+---
+
+[镜头处方与追迹引擎](https://github.com/anvcor/lens-bench/tree/e680eb120bc1a343a45c5dd838adaca3091b756b)由 anvcor 发布，固定版本含 1,009 个镜头条目。默认 35 AA 在适用范围内使用有限距离追迹，其他处方或距离可能需要近似、外推或收窄入射角。条目数不代表逐支实物标定。参见 [Lens Bench 许可](https://github.com/anvcor/lens-bench/blob/e680eb120bc1a343a45c5dd838adaca3091b756b/LICENSE)和 [SHARP 模型条款](https://github.com/apple/ml-sharp/blob/aed6527499ef91cba3b54c18d49a870f25947190/LICENSE_MODEL)。模型权重、镜头库、第三方软件和个人照片均单独存放。
+
+[桌面版](docs/desktop.md) · [JTL 显影链路](docs/jtl.md) · [JCam 实验版](docs/mobile.md)

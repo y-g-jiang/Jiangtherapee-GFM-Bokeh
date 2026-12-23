@@ -1,0 +1,513 @@
+{
+  "renderer_sha256": "89306c82422b5cfcadf5e827a6e535fafd5b5000fa3f768df63015410fb8781b",
+  "samples": 512,
+  "scenes": {
+    "full-validation2": {
+      "source": "53f099352dc6660ba417f20db933eb08756dea4b7768a146d8a66d8dccdf4423",
+      "truth": "393d9eab2520c6837f49d6e0f6fd45f1a4bb5cd11f799075b8eae110aff01b7f",
+      "anchor": [
+        0.20200892857142858,
+        0.41121031746031744
+      ],
+      "z": 0.8523798,
+      "scale": 0.8426855462192774,
+      "width": 2688,
+      "height": 2016,
+      "fx": 2721.728959113789,
+      "radius": 0.008226199284757525,
+      "device": "CUDA",
+      "input": {
+        "linear_psnr": 38.01886564479957,
+        "srgb_mae": 2.763200201955782
+      },
+      "nominal": {
+        "linear_psnr": 38.9738328630853,
+        "srgb_mae": 1.0686991665879315
+      },
+      "matched": {
+        "linear_psnr": 38.988272174519814,
+        "srgb_mae": 1.0048269597190729
+      },
+      "centered": {
+        "linear_psnr": 40.68796100143639,
+        "srgb_mae": 0.8865172986150479
+      },
+      "rounded": {
+        "linear_psnr": 40.92807107557142,
+        "srgb_mae": 0.7017105959860797
+      },
+      "gfm": {
+        "linear_psnr": 46.39953510529736,
+        "srgb_mae": 0.42041347789115646
+      }
+    },
+    "fiber-full-train2": {
+      "source": "6c3a1acf4adbbccfe31af287afd005314e400212a38d0a191782e4cfe8354567",
+      "truth": "71e03b88773d2f8600de3d0e193f2b9b50af59340d7eafd9ffc80faceecfff29",
+      "anchor": [
+        0.6674107142857143,
+        0.5168650793650794
+      ],
+      "z": 0.7000000000000001,
+      "scale": 0.832999873161316,
+      "width": 2688,
+      "height": 2016,
+      "fx": 2721.728959113789,
+      "radius": 0.008229385294788108,
+      "device": "CUDA",
+      "input": {
+        "linear_psnr": 26.855992257785196,
+        "srgb_mae": 3.2963571315389584
+      },
+      "nominal": {
+        "linear_psnr": 28.20005527545247,
+        "srgb_mae": 1.882916332042076
+      },
+      "matched": {
+        "linear_psnr": 28.315881134860682,
+        "srgb_mae": 1.9549795214671517
+      },
+      "centered": {
+        "linear_psnr": 28.40169764203607,
+        "srgb_mae": 1.8875561111307948
+      },
+      "rounded": {
+        "linear_psnr": 28.44900805210592,
+        "srgb_mae": 1.738771376606198
+      },
+      "gfm": {
+        "linear_psnr": 29.212224878859978,
+        "srgb_mae": 1.5885749445901045
+      }
+    },
+    "full-train17": {
+      "source": "1bdaa49d1dce42b0b1d147a2f8a1611f1b75238390f6f4cd1e91e9df2cd4ef6c",
+      "truth": "bd4b552c235c612bb23eac9ba31d7ca53e42e4608df0942818ae2e6964e6ee28",
+      "anchor": [
+        0.48586309523809523,
+        0.43452380952380953
+      ],
+      "z": 0.7307374,
+      "scale": 0.9021205322232723,
+      "width": 2688,
+      "height": 2016,
+      "fx": 2721.728959113789,
+      "radius": 0.008228619212315132,
+      "device": "CUDA",
+      "input": {
+        "linear_psnr": 34.87680587211473,
+        "srgb_mae": 1.8235865924784265
+      },
+      "nominal": {
+        "linear_psnr": 34.8940330970307,
+        "srgb_mae": 1.0601142619953074
+      },
+      "matched": {
+        "linear_psnr": 34.9328941029799,
+        "srgb_mae": 1.059955745897896
+      },
+      "centered": {
+        "linear_psnr": 36.320550792822345,
+        "srgb_mae": 0.9527927743724804
+      },
+      "rounded": {
+        "linear_psnr": 36.596155282172525,
+        "srgb_mae": 0.7584709230914588
+      },
+      "gfm": {
+        "linear_psnr": 39.77497986670948,
+        "srgb_mae": 0.5117133984670257
+      }
+    },
+    "fiber-train71": {
+      "source": "c8301b7dc5cef6b3d4a20858cdc244d71a4a89b3fe554002a2c805ff1ce805a4",
+      "truth": "593fa2e20779150733981e133a78e3bac9ff3483ad9a14bb29cf80d3abaf31c5",
+      "anchor": [
+        0.6257440476190477,
+        0.42509920634920634
+      ],
+      "z": 0.9233185,
+      "scale": 0.8987547577596605,
+      "width": 896,
+      "height": 672,
+      "fx": 907.2429863712631,
+      "radius": 0.008225117799311527,
+      "device": "CUDA",
+      "input": {
+        "linear_psnr": 31.846831695641473,
+        "srgb_mae": 3.218268362032313
+      },
+      "nominal": {
+        "linear_psnr": 31.878965269144288,
+        "srgb_mae": 1.6229223134566326
+      },
+      "matched": {
+        "linear_psnr": 31.994384362410052,
+        "srgb_mae": 1.6379128799957483
+      },
+      "centered": {
+        "linear_psnr": 32.81633194260057,
+        "srgb_mae": 1.2049740469104309
+      },
+      "rounded": {
+        "linear_psnr": 32.85091230356463,
+        "srgb_mae": 1.0448283154407596
+      },
+      "gfm": {
+        "linear_psnr": 33.961862048616126,
+        "srgb_mae": 0.9842808868339002
+      }
+    },
+    "validation7": {
+      "source": "398f514916ad39cc55786f607fd216dd409aeed2ef9f81fbaaf15e94cfc7a0fe",
+      "truth": "17890cb7e85afff94c6a9d89b4fc609f18b3644f1194b9d486b6d15fb7427e59",
+      "anchor": [
+        0.25223214285714285,
+        0.5009920634920635
+      ],
+      "z": 0.7388482000000001,
+      "scale": 0.891811633320284,
+      "width": 896,
+      "height": 672,
+      "fx": 907.2429863712631,
+      "radius": 0.008228429286346598,
+      "device": "CUDA",
+      "input": {
+        "linear_psnr": 28.6121174420331,
+        "srgb_mae": 2.326066689696712
+      },
+      "nominal": {
+        "linear_psnr": 29.185140228002542,
+        "srgb_mae": 1.9156430475836168
+      },
+      "matched": {
+        "linear_psnr": 29.320589630352405,
+        "srgb_mae": 1.9152920608347506
+      },
+      "centered": {
+        "linear_psnr": 30.102369692217973,
+        "srgb_mae": 1.4053149580144557
+      },
+      "rounded": {
+        "linear_psnr": 30.252498676779847,
+        "srgb_mae": 1.199752980619331
+      },
+      "gfm": {
+        "linear_psnr": 30.854211187320754,
+        "srgb_mae": 0.997252449156746
+      }
+    },
+    "fresh-16": {
+      "source": "5e461affe099933ef24235b189f6be4e3bb22c664bc1b766a887f1623e5a7b04",
+      "truth": "0d050abd378ea193f86a0a42d803f9526eadf0c795803ce1180b463440ec6d57",
+      "anchor": [
+        0.5,
+        0.5
+      ],
+      "z": 1.099778652191162,
+      "scale": 0.36021272701493956,
+      "width": 2688,
+      "height": 2016,
+      "fx": 2721.728959113789,
+      "radius": 0.00822309444634661,
+      "device": "CUDA",
+      "input": {
+        "linear_psnr": 29.6895713954255,
+        "srgb_mae": 5.509430446802564
+      },
+      "nominal": {
+        "linear_psnr": 24.75498075054076,
+        "srgb_mae": 8.809366892735103
+      },
+      "matched": {
+        "linear_psnr": 24.839560515075124,
+        "srgb_mae": 8.710623973981955
+      },
+      "centered": {
+        "linear_psnr": 24.95638920698179,
+        "srgb_mae": 8.584386047532439
+      },
+      "rounded": {
+        "linear_psnr": 24.96382567023253,
+        "srgb_mae": 8.596331038202319
+      },
+      "gfm": {
+        "linear_psnr": 27.029733513205116,
+        "srgb_mae": 7.2946688151533765
+      }
+    },
+    "fresh-17": {
+      "source": "406a85d3c69f84b28335302ec173e8f2d66f44892f3032107c4eb4e28e6727ab",
+      "truth": "d97a90c5546d4a46c401a92ec9821d7ccbda4473ad63ebc82281b47e4a9ee398",
+      "anchor": [
+        0.5,
+        0.5
+      ],
+      "z": 1.8198331594467163,
+      "scale": 0.3272218456181726,
+      "width": 2688,
+      "height": 2016,
+      "fx": 2721.728959113789,
+      "radius": 0.008218963722285966,
+      "device": "CUDA",
+      "input": {
+        "linear_psnr": 31.366623829212493,
+        "srgb_mae": 4.137594002444728
+      },
+      "nominal": {
+        "linear_psnr": 25.147052601581592,
+        "srgb_mae": 7.349052446499433
+      },
+      "matched": {
+        "linear_psnr": 25.31143851871296,
+        "srgb_mae": 7.159553003058862
+      },
+      "centered": {
+        "linear_psnr": 25.34987428996844,
+        "srgb_mae": 7.0493733047327725
+      },
+      "rounded": {
+        "linear_psnr": 25.355579597497744,
+        "srgb_mae": 6.994171996055367
+      },
+      "gfm": {
+        "linear_psnr": 26.80441442944332,
+        "srgb_mae": 5.868747256570452
+      }
+    },
+    "fresh-18": {
+      "source": "14c6fe86cda7bc306371d9582b0496976e7479fc6d33e9510ce86289458b3501",
+      "truth": "f5043a55501a45ae75bea759158deecdcd6746e998ab5a12248791af2a5d5410",
+      "anchor": [
+        0.5,
+        0.5
+      ],
+      "z": 0.9829216003417969,
+      "scale": 0.4106735588927677,
+      "width": 2688,
+      "height": 2016,
+      "fx": 2721.728959113789,
+      "radius": 0.008224343645134805,
+      "device": "CUDA",
+      "input": {
+        "linear_psnr": 30.57357701042822,
+        "srgb_mae": 4.8473956241929645
+      },
+      "nominal": {
+        "linear_psnr": 29.49236491536752,
+        "srgb_mae": 4.759229795071964
+      },
+      "matched": {
+        "linear_psnr": 29.70529279399822,
+        "srgb_mae": 4.574835468041384
+      },
+      "centered": {
+        "linear_psnr": 30.13548473650241,
+        "srgb_mae": 4.310701085266283
+      },
+      "rounded": {
+        "linear_psnr": 30.175750425604807,
+        "srgb_mae": 4.249637818090199
+      },
+      "gfm": {
+        "linear_psnr": 32.09686929628091,
+        "srgb_mae": 3.4322998477458113
+      }
+    },
+    "fresh-19": {
+      "source": "71a36e3a24560f851480e136bd9f0162c8cc017bbc7775b542e7a5c4ffaef527",
+      "truth": "34e10acb2b0156fd031aca0608da22d0673d916dc31d1711bb7aa5dd0ba6ab8b",
+      "anchor": [
+        0.5,
+        0.5
+      ],
+      "z": 1.8747413158416748,
+      "scale": 1.1008412580395088,
+      "width": 2688,
+      "height": 2016,
+      "fx": 2721.728959113789,
+      "radius": 0.008218296475765989,
+      "device": "CUDA",
+      "input": {
+        "linear_psnr": 35.334710800848065,
+        "srgb_mae": 2.8750888231449987
+      },
+      "nominal": {
+        "linear_psnr": 33.26676819723475,
+        "srgb_mae": 2.5453649450231484
+      },
+      "matched": {
+        "linear_psnr": 33.403506002722445,
+        "srgb_mae": 2.4786815840340766
+      },
+      "centered": {
+        "linear_psnr": 35.1046109212832,
+        "srgb_mae": 2.0456413178697406
+      },
+      "rounded": {
+        "linear_psnr": 35.197746341737066,
+        "srgb_mae": 1.953147082762503
+      },
+      "gfm": {
+        "linear_psnr": 37.75691712685816,
+        "srgb_mae": 1.5861754894376732
+      }
+    },
+    "test-08": {
+      "source": "e5a1aa8a0cfa12fb225fc17fc04f363b26c2d50b9cc4b44e2b597dc0916bef7b",
+      "truth": "d2e3061cb32d49ed98f9485d8aff741cf7eafd1d7071dcc3e0de8cc98e4ea7fb",
+      "anchor": [
+        0.5,
+        0.5
+      ],
+      "z": 0.8231849074363708,
+      "scale": 0.3040680143150798,
+      "width": 2688,
+      "height": 2016,
+      "fx": 2721.728959113789,
+      "radius": 0.008226705997419242,
+      "device": "CUDA",
+      "input": {
+        "linear_psnr": 28.764722504527896,
+        "srgb_mae": 6.008837349320515
+      },
+      "nominal": {
+        "linear_psnr": 28.43896756638271,
+        "srgb_mae": 4.481749796272676
+      },
+      "matched": {
+        "linear_psnr": 28.63051753358155,
+        "srgb_mae": 4.309220309941106
+      },
+      "centered": {
+        "linear_psnr": 28.887341299476383,
+        "srgb_mae": 4.19639258698271
+      },
+      "rounded": {
+        "linear_psnr": 28.921556839431375,
+        "srgb_mae": 4.135805175658226
+      },
+      "gfm": {
+        "linear_psnr": 30.340469787451056,
+        "srgb_mae": 3.415764595045194
+      }
+    },
+    "test-09": {
+      "source": "e3f710aa86f3fa2f110a4ae1125a1c6dccfaf76567ebff2b9afaeaa33e58fddc",
+      "truth": "16fecb91deccd4aa9e5bf3cc59225a109c485c620a210b357ef114a9914200b4",
+      "anchor": [
+        0.5,
+        0.5
+      ],
+      "z": 1.7702734470367432,
+      "scale": 0.5830293152248345,
+      "width": 2688,
+      "height": 2016,
+      "fx": 2721.728959113789,
+      "radius": 0.008219317394894277,
+      "device": "CUDA",
+      "input": {
+        "linear_psnr": 32.40363533460215,
+        "srgb_mae": 3.4806677409100213
+      },
+      "nominal": {
+        "linear_psnr": 30.952709537765358,
+        "srgb_mae": 3.726430187960601
+      },
+      "matched": {
+        "linear_psnr": 31.0472680634081,
+        "srgb_mae": 3.6930684853513163
+      },
+      "centered": {
+        "linear_psnr": 31.11487477614418,
+        "srgb_mae": 3.59692702674241
+      },
+      "rounded": {
+        "linear_psnr": 31.14490149471404,
+        "srgb_mae": 3.5357785656218508
+      },
+      "gfm": {
+        "linear_psnr": 33.04280450196316,
+        "srgb_mae": 2.8893061239252646
+      }
+    },
+    "test-10": {
+      "source": "c89a28c9fff1b006acb5f51a40dfc5586d317115c713f9271a90cc64af5f9a4f",
+      "truth": "3fcfc7585ba7ed30bc3ef9fb5041639476789571c47f2a20016358ef51bd450f",
+      "anchor": [
+        0.5,
+        0.5
+      ],
+      "z": 0.8072478175163269,
+      "scale": 0.4687601789820306,
+      "width": 2688,
+      "height": 2016,
+      "fx": 2721.728959113789,
+      "radius": 0.008227000234466677,
+      "device": "CUDA",
+      "input": {
+        "linear_psnr": 28.21869246536688,
+        "srgb_mae": 5.6770205912226
+      },
+      "nominal": {
+        "linear_psnr": 24.326268019529728,
+        "srgb_mae": 8.154529943487812
+      },
+      "matched": {
+        "linear_psnr": 24.440899054623785,
+        "srgb_mae": 7.9406078258849835
+      },
+      "centered": {
+        "linear_psnr": 24.503342148564723,
+        "srgb_mae": 7.870709792887062
+      },
+      "rounded": {
+        "linear_psnr": 24.51877984030016,
+        "srgb_mae": 7.861165856678319
+      },
+      "gfm": {
+        "linear_psnr": 26.187039893242368,
+        "srgb_mae": 6.8676458864795915
+      }
+    },
+    "test-11": {
+      "source": "43b81f79069ab1c5dc18878fb800baa474f99efb889e1ed0305f5d3e9414dd31",
+      "truth": "577cbd580e64c645698cd560bec01c044f35dfa97e738c5e113cc5bcbcb03f70",
+      "anchor": [
+        0.5,
+        0.5
+      ],
+      "z": 1.3664778470993042,
+      "scale": 0.0569704713858612,
+      "width": 2688,
+      "height": 2016,
+      "fx": 2721.728959113789,
+      "radius": 0.0082211101365696,
+      "device": "CUDA",
+      "input": {
+        "linear_psnr": 30.666746306600714,
+        "srgb_mae": 4.515228494464916
+      },
+      "nominal": {
+        "linear_psnr": 18.260996479344726,
+        "srgb_mae": 21.25456657995953
+      },
+      "matched": {
+        "linear_psnr": 18.421074200462616,
+        "srgb_mae": 20.78662829063917
+      },
+      "centered": {
+        "linear_psnr": 18.422006760218835,
+        "srgb_mae": 20.77170858577806
+      },
+      "rounded": {
+        "linear_psnr": 18.42801650023423,
+        "srgb_mae": 20.80182805905927
+      },
+      "gfm": {
+        "linear_psnr": 20.17396091881402,
+        "srgb_mae": 17.231729189795132
+      }
+    }
+  }
+}

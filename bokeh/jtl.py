@@ -205,6 +205,8 @@ class Studio:
             return self.meters[target]
         progress('正在加载 Jiangtherapee-to-Leica')
         engine,model=native()
+        if target=='m9' and not hasattr(engine.m9.sp,'m9_response'):
+            raise ValueError('当前 JTL 缺少 M9 机身 D65 标定。请重新运行 setup.cmd 或更新自选的 JTL 源码。')
         spectral=target in SPECTRAL
         matrix=_basis(self.source,spectral)
         progress('JTL · 原片测光与'+MODES[target]+'显影')

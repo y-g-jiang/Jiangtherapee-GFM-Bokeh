@@ -38,17 +38,35 @@ function Install-Repository {
     if((git -C $p rev-parse HEAD) -ne $Sha){throw "Unexpected version of $Project"}
 }
 Get-Command git,node | Out-Null
-if (!$JtlSource) {
-    $JtlSource=Join-Path $homePath 'jtl'
-    if (!(Test-Path -LiteralPath (Join-Path $JtlSource 'engine.py'))) {
-        Install-Repository "y-g-jiang/Jiangtherapee-To-Leica" "jtl" "f9db5d066d2b7682747abec02a80e1a6479c7d33"
+$jtlPin='f7f11d7bdbb0d2caa16f7019a3fbbf309360bf89'
+$managed=Join-Path $homePath 'jtl'
+if (!$JtlSource) { $JtlSource=$managed }
+# local.env also records the managed checkout on subsequent runs. Upgrade
+# only a clean, detached previous pin. Never check out over a user's branch.
+if ([IO.Path]::GetFullPath($JtlSource).TrimEnd([char[]]'\/') -eq $managed) {
+    $install=!(Test-Path -LiteralPath (Join-Path $managed 'engine.py'))
+    if (Test-Path -LiteralPath (Join-Path $managed '.git')) {
+        $current=git -C $managed rev-parse --verify -q HEAD
+        if ($current) {
+            $install=$false
+            if ($current -eq 'f9db5d066d2b7682747abec02a80e1a6479c7d33') {
+                $branch=git -C $managed branch --show-current
+                if ($LASTEXITCODE -ne 0 -or $branch) { throw 'Update your local JTL branch to include M9 D65 calibration.' }
+                $dirty=git -C $managed status --porcelain --untracked-files=no
+                if ($LASTEXITCODE -ne 0 -or $dirty) { throw 'Local JTL edits found. Preserve your changes before updating JTL.' }
+                $install=$true
+            }
+        }
     }
+    if ($install) { Install-Repository "y-g-jiang/Jiangtherapee-To-Leica" "jtl" $jtlPin }
 }
 if (!(Test-Path -LiteralPath (Join-Path $JtlSource 'adobe_input.py')) -or
     !(Test-Path -LiteralPath (Join-Path $JtlSource 'engine.py')) -or
+    !(Test-Path -LiteralPath (Join-Path $JtlSource 'm9_spectral.py')) -or
+    !(Select-String -LiteralPath (Join-Path $JtlSource 'm9_spectral.py') -Quiet -SimpleMatch 'def m9_response(') -or
     !(Test-Path -LiteralPath (Join-Path $JtlSource 'release_info.py')) -or
     !(Select-String -LiteralPath (Join-Path $JtlSource 'release_info.py') -Quiet -SimpleMatch "VERSION='1.3.5'")) {
-    throw 'Set -JtlSource to the JTL 1.3.5 source directory with its assets.'
+    throw "Set -JtlSource to a JTL 1.3.5 directory with M9 D65 calibration and assets (revision $jtlPin)."
 }
 $env:BOKEH_JTL=(Resolve-Path -LiteralPath $JtlSource).Path
 if (-not (Test-Path ".venv\Scripts\python.exe")){

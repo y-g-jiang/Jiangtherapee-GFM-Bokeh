@@ -174,6 +174,17 @@ class NativeTests(unittest.TestCase):
         a=np.linspace(.92,1.04,768,dtype='f').reshape(16,16,3)
         np.testing.assert_array_equal(measured(a),engine.linear_dng.capture.loss(a).max(2))
 
+    def test_m9_body_neutral_before_relighting(self):
+        engine,_=jtl.native()
+        with tempfile.TemporaryDirectory() as td,patch.object(engine.m9.sp,'ROOT',Path(td)):
+            p=Photo(Path('gray.png'),np.full((96,128,3),.18,'f'),{})
+            studio=jtl.Studio(p)
+            codes,ev,*_=studio.develop(p.linear,p.linear,
+                jtl.Look(strength=0,auto_gain=False,chroma=0,shoulder=0))
+            self.assertEqual(ev,0)
+            self.assertEqual(tuple(studio.meters['m9'].camera.auto),(36873,16384,19720))
+            self.assertTrue(np.all(rgb8(codes)==[149,150,151]))
+
     def test_reference_m9_and_reference_after_source_wb_change(self):
         engine,_=jtl.native()
         with tempfile.TemporaryDirectory() as td:
