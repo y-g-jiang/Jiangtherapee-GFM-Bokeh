@@ -79,7 +79,7 @@ $$
 同一条光线上的前景覆盖率记作 $\alpha$，后方辐亮度为 $B$。对光瞳取平均，能穿过前景的背景光是
 
 $$
-\mathbb E[(1-\alpha)B]=(1-\mathbb E[\alpha])\,\mathbb E[B]-\operatorname{Cov}(\alpha,B).
+\mathbb E[(1-\alpha)B]=(1-\mathbb E[\alpha])\,\mathbb E[B]-\mathrm{Cov}(\alpha,B).
 $$
 
 如果前景恰好挡住最亮的那些光线，协方差为正。把背景和遮罩分开模糊再相乘，就会放进过多背景光。GFM 在[同一光瞳位置采样两层](bokeh/visibility.py)，[分配原片颜色](bokeh/plates.py)时计入拍摄协方差，[合成](bokeh/render.py)时再减去目标协方差。两次曝光的可见性可以不同。

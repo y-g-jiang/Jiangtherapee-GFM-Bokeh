@@ -58,7 +58,7 @@ $$Q_m(v)=|1-e^{iv}|^{2m}/{2m\choose m}=1-\sum_{j=1}^m c_j\cos(jv),\quad c_j=2(-1
 非负给出 $|E[e^{-ikx}Q_m(dx)]|\le E[Q_m(dx)]$，因此
 
 $$\left|X_k-\sum_{j=1}^m c_j(X_{k+jd}+X_{k-jd})/2\right|
-\le1-\sum_{j=1}^m c_j\operatorname{Re}X_{jd}.$$
+\le1-\sum_{j=1}^m c_j\mathrm{Re}\,X_{jd}.$$
 
 用已知圆心替代右边和内侧各项，再把各圆盘半径乘绝对系数加回，就能跨过源频谱的零点给目标设界。对每个复圆盘乘复数 $T$，保留像差相位。将基线投影到距它最远的有效圆盘，投影定理保证该频点的误差平方至少下降移动距离平方。最后投到实值、非负、总量为一的集合。Parseval 等式只对使用的整块、同一归一化方式成立。没有假设小灯一定是点、一定圆或稀疏。代码见 [spectral.py](../bokeh/spectral.py)。
 
@@ -68,13 +68,13 @@ $$\left|X_k-\sum_{j=1}^m c_j(X_{k+jd}+X_{k-jd})/2\right|
 
 非负核基线最小化 $\max_i\|p_i*h-t\|_1/2$ 并保持总量为一。[matching.py](../bokeh/matching.py) 在整数位移上给出对偶下界，[fast.py](../bokeh/fast.py) 给出较快的候选和回退。总变差对应任意强度在 [0,1] 中的场景在该像素的最坏偏差。不同场点、焦平面和 RGB 响应各自计算。比较应使用相同像素格、相同的光轴与色散基准。
 
-对于纹理可试带负瓣的相对传递，设已有响应 $B$，修正 $\alpha u$。当信号和噪声不相关且噪声功率不超过信号功率的 $\nu$ 倍时，预期误差的方向导数由 $\operatorname{Re}\{\bar u[\bar P(T-PB)-\nu B]\}$ 控制。把源和目标写成**同一组混合系数**的凸组合，设 $R_i=T_i-P_iB$，则任意混合下的下界为
+对于纹理可试带负瓣的相对传递，设已有响应 $B$，修正 $\alpha u$。当信号和噪声不相关且噪声功率不超过信号功率的 $\nu$ 倍时，预期误差的方向导数由 $\mathrm{Re}\{\bar u[\bar P(T-PB)-\nu B]\}$ 控制。把源和目标写成**同一组混合系数**的凸组合，设 $R_i=T_i-P_iB$，则任意混合下的下界为
 
-$$m=\min_{ij}\operatorname{Re}\{\bar u(\bar P_i R_j+\bar P_j R_i)/2\}-\max(0,\nu\operatorname{Re}\{\bar u B\}).$$
+$$m=\min_{ij}\mathrm{Re}\{\bar u(\bar P_i R_j+\bar P_j R_i)/2\}-\max(0,\nu\mathrm{Re}\{\bar u B\}).$$
 
 原因是二次项的混合权 $w_iw_j$ 非负且和为一。$m>0$ 时沿该方向移动至多 $m/(\max_i|P_i|^2+\nu)$，并限制总负瓣质量。[relative.py](../bokeh/relative.py) 是独立实验。这里的逐频保证仅适用于约定的格点与边界，不能保证裁出的局部、换格重采样或某次噪声实现。禁止把有负瓣的核当作遮挡率。
 
-在遮挡处，光瞳上同一条射线决定前景覆盖和可见背景。单次曝光为 $K_n F+(1-K_n\alpha)K_bB-\operatorname{Cov}_{p}(\alpha,B)$，其中 $F$ 已预乘覆盖率。由拍摄变为目标时，需要同时补回原曝光的协方差和减去新曝光的协方差。[visibility.py](../bokeh/visibility.py) 的实验把精确分层、模糊代理层和偏移过的边界分开评估。单张图看不到的背景仍需估计。
+在遮挡处，光瞳上同一条射线决定前景覆盖和可见背景。单次曝光为 $K_n F+(1-K_n\alpha)K_bB-\mathrm{Cov}_{p}(\alpha,B)$，其中 $F$ 已预乘覆盖率。由拍摄变为目标时，需要同时补回原曝光的协方差和减去新曝光的协方差。[visibility.py](../bokeh/visibility.py) 的实验把精确分层、模糊代理层和偏移过的边界分开评估。单张图看不到的背景仍需估计。
 
 ## 用观测否决过大的离焦量
 
@@ -84,11 +84,11 @@ $$m=\min_{ij}\operatorname{Re}\{\bar u(\bar P_i R_j+\bar P_j R_i)/2\}-\max(0,\nu
 
 令场景辐亮度落在宽度为 $B$ 的区间，$P$ 是同一层上的非负归一 PSF，观测误差逐点至多 $\epsilon$。两个像素的核差总和为零。把场景在核差为正的地方取上界，其余取下界，就得到紧的单对上限
 
-$|y(p)-y(q)| \le B \operatorname{TV}(P,\tau_{q-p}P)+2\epsilon.$
+$|y(p)-y(q)| \le B \mathrm{TV}(P,\tau_{q-p}P)+2\epsilon.$
 
-这里 $\operatorname{TV}(a,b)=\frac12\sum |a-b|$。偏轴猫眼按平移方向求重叠量，不能只保留等效面积。对连续均匀圆盘，取 $u=\min(1,\|q-p\|/(2r))$，由相交面积得到
+这里 $\mathrm{TV}(a,b)=\frac12\sum |a-b|$。偏轴猫眼按平移方向求重叠量，不能只保留等效面积。对连续均匀圆盘，取 $u=\min(1,\|q-p\|/(2r))$，由相交面积得到
 
-$\operatorname{TV}=\frac{2}{\pi}(\arcsin u+u\sqrt{1-u^2}).$
+$\mathrm{TV}=\frac{2}{\pi}(\arcsin u+u\sqrt{1-u^2}).$
 
 右边随半径增大而下降。可以对有效的像素差反解半径上界，取多个上界的最小值。平坦区给出无穷，超过整个场景允许跨度意味着假设冲突。单调阶跃的线扩散推导也可从[集中函数](https://encyclopediaofmath.org/wiki/Concentration_function)看出，卷积只会把固定长度区间的质量做加权平均，不会超过原来的最大值。两像素形式不要求阶跃或单调性。实现见 [concentration.py](../bokeh/concentration.py)。
 
