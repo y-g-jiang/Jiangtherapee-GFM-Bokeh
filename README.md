@@ -26,20 +26,20 @@
 
 ### 为什么光斑外沿会变软
 
-在一个无遮挡、等深的小区域，设 $x$ 为清晰的线性光量，$p_s$ 和 $p_t$ 分别为归一化的拍摄与目标点扩散函数。手机观测为 $y=p_s\ast x$，希望得到 $p_t\ast x$。
+在一个无遮挡、等深的小区域，设 $x$ 为清晰的线性光量。用 $p_s$ 和 $p_t$ 分别表示归一化的拍摄与目标点扩散函数。手机观测为 $y=p_s\ast x$，希望得到 $p_t\ast x$。
 
 [ML-Bokeh 的光瞳积分](https://github.com/nandometzger/ml-bokeh/blob/b0e6f6b6f3b0210840dce6c883fb7eb5dc215940/src/sharp/utils/bokeh_renderer.py#L185-L278)把相机平移 $\mathbf u$，再移动主点对齐焦面。设像素焦距为 $f_{\rm px}$，物距为 $z$，对焦距离为 $z_f$，像点的位移为
 
 $$
-\Delta\mathbf x=f_{\rm px}\,\mathbf u\left(\frac{1}{z_f}-\frac{1}{z}\right).
+\Delta\mathbf x=f_{\rm px} \mathbf u\left(\frac{1}{z_f}-\frac{1}{z}\right).
 $$
 
-焦面上的点保持不动。光瞳半径为 $R$ 时，离焦点扫过的半径为 $b=f_{\rm px}R\,|1/z_f-1/z|$。单点实验据此对齐两种方法的离焦尺度。
+焦面上的点保持不动。光瞳半径为 $R$ 时，离焦点扫过的半径为 $b=f_{\rm px}R |1/z_f-1/z|$。单点实验据此对齐两种方法的离焦尺度。
 
-当平面纹理已经包含拍摄模糊，各视点只发生平移时，均匀圆瞳的连续积分等价于再卷积一个圆盘。设 $D_r$ 为半径 $r$ 的单位光量圆盘，输入半径为 $a$，目标半径为 $b>a$。离灯心 $\rho$ 处的亮度正比于两圆盘的重叠面积。
+当平面纹理已经包含拍摄模糊，各视点只发生平移时，均匀圆瞳的连续积分等价于再卷积一个圆盘。设 $D_r$ 为半径 $r$ 的单位光量圆盘，输入半径为 $a$，目标半径为 $b > a$。离灯心 $\rho$ 处的亮度正比于两圆盘的重叠面积。
 
 $$
-(D_a*D_b)(\rho)=
+(D_a\ast D_b)(\rho)=
 \frac{\big|B_a(0)\cap B_b(\rho)\big|}{\pi^2 a^2 b^2}
 $$
 
@@ -48,11 +48,11 @@ $$
 把每个通道的光量归一到 1，形状误差取结果 $p$ 和参考 $t$ 的总变差距离，再对 RGB 求平均。在理想圆盘模型中，目标圆内的亮度处处不会增加，所以这个误差正好等于落到圆外的光量。
 
 $$
-E(p,t)=\frac12\int |p-t|\,\mathrm{d}A
+E(p,t)=\frac12\int |p-t| \mathrm{d}A
 $$
 
 $$
-E(D_a*D_b,D_b)=\int_b^{a+b}2\pi\rho\,(D_a*D_b)(\rho)\,\mathrm{d}\rho
+E(D_a\ast D_b,D_b)=\int_b^{a+b}2\pi\rho (D_a\ast D_b)(\rho) \mathrm{d}\rho
 $$
 
 代入第一行的半径，连续模型给出 **13.31%**，与 ML-Bokeh 的 512 视点结果 **13.09%** 接近。[面积积分推导](docs/point-source.md#圆形光瞳的解析对照)只适用于这里的单平面条件。
@@ -62,12 +62,12 @@ $$
 均匀圆盘在任一轴上的方差为 $r^2/4$。再卷积半径 $\sqrt{b^2-a^2}$ 的圆盘，方差恰好匹配，但边缘仍然有过渡带。更一般地，想用一个固定卷积核 $h$ 完成变换，必须满足
 
 $$
-\widehat D_a(\nu)\,\widehat h(\nu)=\widehat D_b(\nu),
+\widehat D_a(\nu) \widehat h(\nu)=\widehat D_b(\nu),
 \qquad
 \widehat D_r(\nu)=\frac{2J_1(2\pi r\nu)}{2\pi r\nu}
 $$
 
-$J_1$ 为一阶贝塞尔函数，$\nu$ 为径向空间频率。代入第一行的半径，在输入圆盘的第一个频谱零点，目标响应约为 $-0.034$。任何频率响应有界的卷积核都无法补回这一项。[单张照片的可恢复范围](docs/inference.md)
+$J_1$ 为一阶贝塞尔函数，径向空间频率记作 $\nu$。代入第一行的半径，在输入圆盘的第一个频谱零点，目标响应约为 $-0.034$。任何频率响应有界的卷积核都无法补回这一项。[单张照片的可恢复范围](docs/inference.md)
 
 ### JGB 如何重建背景光斑
 
@@ -79,7 +79,7 @@ x_{k+1}=u_k\odot P_s^\top
 $$
 
 $$
-u_{k+1}=\max\left(\epsilon,\ x_{k+1}+\frac{k}{k+3}(x_{k+1}-x_k)\right)
+u_{k+1}=\max\left(\epsilon, x_{k+1}+\frac{k}{k+3}(x_{k+1}-x_k)\right)
 $$
 
 乘除与下限逐像素计算。迭代次数 $K$ 在预览时为 12，全尺寸时为 20，提前停止以限制噪声放大。非负更新能把孤立灯源的光量集中起来，但完全截白的能量和丢失的纹理仍无法唯一确定。[反演与高光恢复](docs/raw-transfer.md)
@@ -90,19 +90,19 @@ $$
 
 $$
 p_{t,c}(\mathbf r)=
-\frac{\sum_j w_{cj}\,\phi(\mathbf r-\mathbf r_{cj})}{\sum_j w_{cj}},
-\qquad y_{t,c}=p_{t,c}*x_{K,c}
+\frac{\sum_j w_{cj} \phi(\mathbf r-\mathbf r_{cj})}{\sum_j w_{cj}},
+\qquad y_{t,c}=p_{t,c}\ast x_{K,c}
 $$
 
 到了画面边缘，一部分斜射光线被镜筒和光阑挡住，剩余落点的分布决定猫眼轮廓。不同波长的落点略有偏移，形成末行可见的蓝边和黄边。
 
 ### 发丝挡住路灯时
 
-沿同一条光线，令 $\alpha$ 为前景覆盖率，$B$ 为背景光量。对光瞳取加权平均，真正透过前景的光为
+沿同一条光线，令 $\alpha$ 为前景覆盖率，背景光量记作 $B$。对光瞳取加权平均，真正透过前景的光为
 
 $$
 \mathbb E[(1-\alpha)B]
-=(1-\mathbb E[\alpha])\,\mathbb E[B]-\mathrm{Cov}(\alpha,B).
+=(1-\mathbb E[\alpha]) \mathbb E[B]-\mathrm{Cov}(\alpha,B).
 $$
 
 如果发丝刚好遮住最亮的那部分光线，协方差为正。分开模糊遮罩和背景再相乘，就会漏进过多的光。JGB 在[分配原片颜色](bokeh/plates.py)和[合成目标画面](bokeh/render.py)时，分别用拍摄光瞳与目标光瞳计算这一项。近层的覆盖率和预乘颜色一起使用收缩光瞳，保持轮廓对齐。
