@@ -174,7 +174,7 @@ class NativeTests(unittest.TestCase):
         a=np.linspace(.92,1.04,768,dtype='f').reshape(16,16,3)
         np.testing.assert_array_equal(measured(a),engine.linear_dng.capture.loss(a).max(2))
 
-    def test_m9_body_neutral_before_relighting(self):
+    def test_m9_factory_response_before_relighting(self):
         engine,_=jtl.native()
         with tempfile.TemporaryDirectory() as td,patch.object(engine.m9.sp,'ROOT',Path(td)):
             p=Photo(Path('gray.png'),np.full((96,128,3),.18,'f'),{})
@@ -182,8 +182,10 @@ class NativeTests(unittest.TestCase):
             codes,ev,*_=studio.develop(p.linear,p.linear,
                 jtl.Look(strength=0,auto_gain=False,chroma=0,shoulder=0))
             self.assertEqual(ev,0)
-            self.assertEqual(tuple(studio.meters['m9'].camera.auto),(36873,16384,19720))
-            self.assertTrue(np.all(rgb8(codes)==[149,150,151]))
+            cam=studio.meters['m9'].camera
+            self.assertEqual(cam.profiles['target'],engine.m9.sp.FACTORY_SHA256)
+            self.assertEqual(tuple(cam.auto),(35734,16384,17296))
+            self.assertTrue(np.all(rgb8(codes)==[146,152,144]))
 
     def test_m10r_reference_body_before_relighting(self):
         engine,_=jtl.native()
@@ -199,6 +201,23 @@ class NativeTests(unittest.TestCase):
             self.assertEqual(cam.profiles['target'],
                 '3f6f5f5db53d1476e95d6c15de513ecf3af35a1b774e573ae61f104c58fad89f')
 
+    def test_m9_wb_only_uses_second_pass_and_ae_stays_on_corrected_photo(self):
+        engine,_=jtl.native()
+        with tempfile.TemporaryDirectory() as td,patch.object(engine.m9.sp,'ROOT',Path(td)):
+            p=synthetic(Path(td)/'input.dng')
+            base=jtl.Studio(p).meter('m9',p.linear,lambda _:None)
+            uncorrected=np.full((96,128,3),.18,'f')
+            studio=jtl.Studio(p)
+            with patch('bokeh.jtl._wb_master',return_value=uncorrected) as wb:
+                manual=studio.meter('m9',p.linear,lambda _:None,False)
+                meter=studio.meter('m9',p.linear,lambda _:None)
+                self.assertIs(meter.camera,manual.camera)
+                wb.assert_called_once()
+            self.assertEqual(meter.ev,base.ev)
+            self.assertEqual(meter.camera.auto,(35734,16384,17296))
+            self.assertNotEqual(meter.camera.samples,base.camera.samples)
+            self.assertIsNone(manual.ev)
+
     def test_reference_m9_and_reference_after_source_wb_change(self):
         engine,_=jtl.native()
         with tempfile.TemporaryDirectory() as td:
@@ -210,7 +229,10 @@ class NativeTests(unittest.TestCase):
             reference=engine.Engine()
             source=engine.load(p.path,spectral=True)
             grade=engine.darkroom.Grade(target='m9',grain=0,shoulder=50)
-            ae=reference.auto_exposure(source,grade=grade)
+            # The independent engine defaults to D65 scaling. Compare at
+            # identical spectral response with no change to JTL on disk.
+            with patch.object(engine.m9.sp,'m9_response',engine.m9.sp.factory_ssf):
+                ae=reference.auto_exposure(source,grade=grade)
             self.assertEqual(a.shape,p.linear.shape)
             self.assertEqual(ev,ae.ev)
             self.assertEqual(studio.meters['m9'].camera.auto,source.record['m9'].auto)

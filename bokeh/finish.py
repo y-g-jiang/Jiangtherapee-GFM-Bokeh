@@ -63,8 +63,9 @@ class Frame:
 
 
 class Pipeline:
-    def __init__(self,source):
+    def __init__(self,source,*,m9=True):
         self.source=source
+        self.m9=m9
         self.studio=jtl.Studio(source)
         self._original=None
         self._key=None
@@ -81,7 +82,7 @@ class Pipeline:
                 progress('从原始通道估计高光颜色')
                 if jtl.available() and image.max()>.970:
                     engine,_=jtl.native()
-                    fixed=jtl._basis(self.source,True)
+                    fixed=jtl._basis(self.source,True,m9=self.m9)
                     image=engine.adobe_highlights.recover(image,fixed)
                 else:
                     image=lift(image)

@@ -2,6 +2,7 @@
 from pathlib import Path
 import os
 import shutil
+import struct
 import subprocess
 import numpy as np
 import tifffile as tf
@@ -56,6 +57,40 @@ def samples(root,raw):
     image/=white-black
     ori=int(value(root,274,1))
     return orient(image,ori),ori,black,white
+
+
+def without_vignette(data):
+    """Keep the other DNG opcodes byte-for-byte, including their order."""
+    count, = struct.unpack_from('>I',data)
+    pos=4
+    keep=[]
+    for _ in range(count):
+        op,version,flags,length=struct.unpack_from('>4I',data,pos)
+        end=pos+16+length
+        if end>len(data):raise ValueError('DNG OpcodeList3 长度无效')
+        if op!=3:  # FixVignetteRadial
+            keep.append(data[pos:end])
+        pos=end
+    if pos!=len(data):raise ValueError('DNG OpcodeList3 长度无效')
+    if len(keep)==count:return None
+    return struct.pack('>I',len(keep))+b''.join(keep)
+
+
+def wb_mosaic(path,folder):
+    """Only the AWB pass gets a private copy with radial correction disabled."""
+    if path.suffix.lower()!='.dng':return None
+    with tf.TiffFile(path) as doc:
+        root,raw=main_page(doc)
+        if int(raw.photometric)!=32803:return None
+        opcode=raw.tags.get(51022)
+        if opcode is None:return None
+        filtered=without_vignette(opcode.value)
+        if filtered is None:return None
+    tmp=folder/path.name
+    shutil.copyfile(path,tmp)
+    with tf.TiffFile(tmp,mode='r+') as doc:
+        main_page(doc)[1].tags[51022].overwrite(filtered)
+    return tmp
 
 
 def nikon_white(limit):

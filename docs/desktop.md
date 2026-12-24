@@ -11,7 +11,7 @@ cd Jiangtherapee-GFM-Bokeh
 
 安装脚本在仓库内建立独立环境，固定依赖的源码版本，询问是否下载 SHARP 研究模型，首次安装或升级旧的托管版本时会获取[配套的 JTL 1.3.5 源码](https://github.com/y-g-jiang/Jiangtherapee-To-Leica/tree/e0aaffcd57c8f0c6c79bce2bf37825531e4b49cb)（可用 `-JtlSource` 指定已有副本），缺失的显影权重沿用 1.3.4 便携包，检查模型摘要、单元测试及镜头库，再生成启动器。请先阅读 [Apple 模型使用条款](https://github.com/apple/ml-sharp/blob/aed6527499ef91cba3b54c18d49a870f25947190/LICENSE_MODEL)。从已有环境运行可使用 `python -m bokeh.launch`。本机路径可在 `.runtime/local.env` 中用每行一个 `键=值` 配置，支持 BOKEH_HOME、BOKEH_LENSES、BOKEH_SHARP_WEIGHTS、BOKEH_ADC、BOKEH_NODE、BOKEH_PYTHON、BOKEH_JTL 和 BOKEH_JTL_DEPS。启动日志为运行目录下的 last-session.log。
 
-如果此前使用安装脚本下载的配套版本，再次运行 setup.cmd 会更新处于旧提交且无本地改动的分离检出。自选的 JTL 目录请自行更新到含 M9 机身 D65 标定的版本。详见[显影链路](jtl.md)。
+如果此前使用安装脚本下载的配套版本，再次运行 setup.cmd 会更新处于旧提交且无本地改动的分离检出。自选的 JTL 目录请使用上述配套版本。JGB 的 M9 使用 KAF-18500 原厂典型响应，保留成片暗角补偿，支持从径向补偿前的 DNG 计算白平衡。详见[显影链路](jtl.md)。
 
 1. 打开或拖入 JPEG、PNG、WebP 或受支持的 RAW。首次加载 SHARP 时会显示阶段和已用时间，顺序读权重时还显示进度及速度。先核对拍摄时的实际焦距、当前构图的等效焦距和光圈。缺少 EXIF 时界面会提醒，初值偏向手机主摄中央裁切。
 2. 若知道原焦点，先点选它，再按“以当前点作为原拍摄焦面”。鼻尖对焦想改到眼睛时，可从鼻尖往远处微调，也可直接点眼睛。近、远按钮每次改变 0.01 屈光度，约 0.65 m 处相当于 4 mm。距离取自单图估计，会有偏差。

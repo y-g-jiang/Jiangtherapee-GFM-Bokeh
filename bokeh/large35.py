@@ -12,6 +12,14 @@ from .config import HOME, NO_WINDOW
 WORKER=Path(os.environ.get('BOKEH_LARGE_WORKER',HOME/'large'/'full_e_infer.py'))
 
 
+def crop_pixels(image,crop,shape):
+    x,y,cw,ch=crop
+    h,w=shape[:2]
+    roi=image[y:y+ch,x:x+cw]
+    if (cw,ch)==(w,h):return roi.copy()
+    return cv2.resize(roi,(w,h),interpolation=cv2.INTER_AREA if cw>w else cv2.INTER_CUBIC)
+
+
 def crop35(photo,equiv=None):
     if not photo.template: raise ValueError('Large 35 mm 需要相机 RAW 或 Adobe Linear DNG。')
     eq=float(equiv or photo.info.get('equiv') or 0)
@@ -24,15 +32,14 @@ def crop35(photo,equiv=None):
     cw,ch=min(w,round(out_w*scale)),min(h,round(out_h*scale))
     if min(cw,ch)<32: raise ValueError('原片尺寸不足。')
     x,y=(w-cw)//2,(h-ch)//2
-    roi=photo.linear[y:y+ch,x:x+cw].copy()
-    if (cw,ch)!=(out_w,out_h):
-        roi=cv2.resize(roi,(out_w,out_h),interpolation=cv2.INTER_AREA if scale>1 else cv2.INTER_CUBIC)
-    return replace(photo,linear=roi,info=dict(photo.info,equiv=35.,crop=(x,y,cw,ch)))
+    crop=(x,y,cw,ch)
+    roi=crop_pixels(photo.linear,crop,(out_h,out_w))
+    return replace(photo,linear=roi,info=dict(photo.info,equiv=35.,crop=crop,full_shape=(h,w)))
 
 
 def front(photo,look,progress):
     if look.target not in jtl.SPECTRAL:raise ValueError('Large 仅支持 M9 和 M10-R。')
-    flow=Pipeline(photo)
+    flow=Pipeline(photo,m9=look.target=='m9')
     original=flow.original(progress)
     codes,ev,desc,backend=flow.studio.develop(original,original,replace(look,strength=0),progress,
                                              missing=flow.studio.evidence)

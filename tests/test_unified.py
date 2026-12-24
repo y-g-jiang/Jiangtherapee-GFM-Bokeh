@@ -1,5 +1,6 @@
 """Regression cases for the shared SHARP, FullE and JTL front end."""
 from pathlib import Path
+import struct
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -11,6 +12,34 @@ from bokeh.files import Photo
 
 
 class UnifiedInput(unittest.TestCase):
+    def test_only_radial_opcode_removed_on_private_mosaic(self):
+        def op(code,payload):
+            return struct.pack('>4I',code,0x1030000,0,len(payload))+payload
+        warp=op(1,b'geometry')
+        radial=op(3,bytes(56))
+        other=op(9,b'gain')
+        data=struct.pack('>I',3)+warp+radial+other
+        expected=struct.pack('>I',2)+warp+other
+        self.assertEqual(adc.without_vignette(data),expected)
+        self.assertIsNone(adc.without_vignette(expected))
+        self.assertEqual(adc.without_vignette(struct.pack('>I',1)+radial),bytes(4))
+        with self.assertRaises(ValueError):adc.without_vignette(data[:-1])
+        with tempfile.TemporaryDirectory() as td:
+            folder=Path(td)
+            source=folder/'raw.dng'
+            pixels=np.arange(96*128,dtype='u2').reshape(96,128)
+            tf.imwrite(source,pixels,photometric=32803,metadata=None,
+                       extratags=[(51022,7,len(data),data,False)])
+            original=source.read_bytes()
+            scratch=folder/'scratch'
+            scratch.mkdir()
+            private=adc.wb_mosaic(source,scratch)
+            self.assertEqual(source.read_bytes(),original)
+            with tf.TiffFile(private) as doc:
+                self.assertEqual(doc.pages[0].tags[51022].value,expected)
+                np.testing.assert_array_equal(doc.pages[0].asarray(),pixels)
+            self.assertIsNone(adc.wb_mosaic(private,folder))
+
     def test_nikon_mosaic_private_copy(self):
         with tempfile.TemporaryDirectory() as td:
             base=Path(td)

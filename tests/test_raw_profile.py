@@ -172,6 +172,9 @@ class OriginalColor(unittest.TestCase):
         self.assertIs(cropped.profile,photo.profile)
         self.assertIs(jtl._basis(cropped,True),photo.profile.fixed)
         self.assertIs(jtl._basis(cropped,False),photo.matrix)
+        np.testing.assert_array_equal(jtl._basis(cropped,True,m9=True),
+                                      rp.fixed_matrix(photo.profile.tags,baseline=False))
+        self.assertIs(jtl._basis(cropped,True),photo.profile.fixed)
         self.assertEqual(photo.info['matrix_source'],'raw')
 
     @unittest.skipUnless(jtl.available(),'local JTL sources not configured')

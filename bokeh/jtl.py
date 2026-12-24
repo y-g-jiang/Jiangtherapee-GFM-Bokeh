@@ -3,22 +3,23 @@
 The source meter is fixed for a photograph and target. The learned controls
 are evaluated on the actual optical result, and never fed back to SHARP.
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import lru_cache
 import hashlib
 import os
 import json
 from pathlib import Path
 import sys
+import tempfile
 import time
 
 import cv2
 import numpy as np
 import tifffile
 
-from .config import HOME, JTL, JTL_DEPS
+from .config import HOME, JTL, JTL_DEPS, ADC
 from .files import main_image
-from . import raw_profile
+from . import raw_profile, adobe_input
 from .clipping import measured, scaled
 from .scene import resize, size
 
@@ -91,14 +92,56 @@ def native():
     return engine,engine.Engine()
 
 
-def _basis(source,spectral):
+def _basis(source,spectral,*,m9=False):
     if not source.template:
         return None
     if source.profile is None:
         # In-memory/test callers can construct a Photo without going through load.
         with tifffile.TiffFile(source.template) as doc:
             source.profile=raw_profile.resolve(source.path,source.template,*main_image(doc))
+    if m9 and spectral and 50730 in source.profile.tags:
+        return raw_profile.fixed_matrix(source.profile.tags,baseline=False)
     return source.profile.matrix(spectral)
+
+
+def _m9_camera(engine,photo):
+    # Install the native Camera on this metering photo only. Never change the
+    # JTL module's response function, including while another worker is active.
+    m9=engine.m9
+    sp=m9.sp
+    external=sp.ROOT/'m9-profiles'/'M9.csv'
+    if external.is_file():
+        return m9.camera(photo,'m9')
+    ssf,digest=sp.factory_ssf()
+    lut=sp.table(sp.OBS['D65'],ssf,split_green=True)
+    rgb=photo.preview_master if photo.preview_master is not None else photo.proxy[photo.crop]
+    stats=sp.sample(rgb,lut,stats=True)
+    camera=m9.Camera('M9 · KAF-18500 · 典型响应',{'target':digest},lut,*m9.estimate(stats,'m9'))
+    photo.record['m9']=camera
+    return camera
+
+
+def _wb_master(source,matrix,engine,progress):
+    """Reproduce the same camera grid before the DNG radial compensation."""
+    if not source.template or source.path.suffix.lower()!='.dng':return None
+    from .large35 import crop_pixels
+    scratch=HOME/'tmp'
+    scratch.mkdir(exist_ok=True,parents=True)
+    with tempfile.TemporaryDirectory(dir=scratch) as td:
+        folder=Path(td)
+        mosaic=adobe_input.wb_mosaic(source.path,folder)
+        if mosaic is None:return None
+        progress('M9 · 从暗角补偿前的原片计算白平衡')
+        linear=adobe_input.linear(mosaic,folder,ADC,layout=True)
+        with tifffile.TiffFile(linear) as doc:
+            image,ori,*_=adobe_input.samples(*main_image(doc))
+        if ori!=source.ori or image.shape[:2]!=source.info.get('full_shape',source.linear.shape[:2]):
+            raise ValueError('白平衡原片的方向或尺寸不一致')
+        if 'crop' in source.info:
+            image=crop_pixels(image,source.info['crop'],source.linear.shape)
+        image=engine.adobe_highlights.recover(image,matrix)
+        master=resize(image,size(image.shape,1600))
+        return engine.sensor.to_working(master,matrix,None,lambda:False)
 
 
 def _photo(engine,source,image,matrix,*,spectral,missing):
@@ -205,14 +248,14 @@ class Studio:
             return self.meters[target]
         progress('正在加载 Jiangtherapee-to-Leica')
         engine,model=native()
-        if target=='m9' and not hasattr(engine.m9.sp,'m9_response'):
-            raise ValueError('当前 JTL 缺少 M9 机身 D65 标定。请重新运行 setup.cmd 或更新自选的 JTL 源码。')
+        if target=='m9' and not hasattr(engine.m9.sp,'factory_ssf'):
+            raise ValueError('当前 JTL 缺少 KAF-18500 典型响应。请更新配套 JTL 源码。')
         if target=='m10r':
             import m10r
             if not hasattr(m10r,'firmware_response') or not hasattr(m10r,'CALIBRATION'):
                 raise ValueError('当前 JTL 缺少 M10-R 固件双光源和机身标定。请重新运行 setup.cmd 或更新自选的 JTL 源码。')
         spectral=target in SPECTRAL
-        matrix=_basis(self.source,spectral)
+        matrix=_basis(self.source,spectral,m9=target=='m9')
         progress('JTL · 原片测光与'+MODES[target]+'显影')
         # Use the native long-edge master for the exact same field as the
         # editor. Work at scene linear precision before any display transform.
@@ -220,8 +263,21 @@ class Studio:
         source,_=_photo(engine,self.source,master,matrix,spectral=spectral,
                         missing=scaled(self.evidence,master.shape[1::-1]))
         grade=engine.darkroom.Grade(target=target,grain=0)
-        camera=engine.m9.camera(source,target) if spectral else None
+        camera=(_m9_camera(engine,source) if target=='m9' else
+                engine.m9.camera(source,target) if spectral else None)
         match=model.auto_exposure(source,grade=grade) if auto_gain else None
+        # AE uses the actual corrected image and its own native balance. Only
+        # after AE is locked, take final WB statistics from the unshaded pass.
+        if target=='m9':
+            if target in self.meters:
+                camera=self.meters[target].camera
+            else:
+                wb=_wb_master(self.source,matrix,engine,progress)
+                if wb is not None:
+                    signal=engine.m9.sp.sample(wb,camera.lut,stats=True)
+                    auto,samples,bv,_,_=engine.m9.estimate(signal,'m9')
+                    camera=replace(camera,auto=auto,samples=samples,brightness=bv,
+                                   label=camera.label+' · 补偿前白平衡')
         label=camera.label if camera else ('拍摄白平衡' if matrix is not None else 'sRGB 输入')
         value=Meter(camera,match.ev if match else None,matrix,label)
         self.meters[target]=value

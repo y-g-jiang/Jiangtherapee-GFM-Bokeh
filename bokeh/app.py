@@ -569,7 +569,7 @@ class Editor(QMainWindow):
                 self.busy(False);self.makeLarge.setEnabled(False)
                 self.status.setText(str(exc)+' 可切回原构图。')
                 return
-        self.photo=photo;self.scene=None;self.pipeline=Pipeline(photo)
+        self.photo=photo;self.scene=None;self.pipeline=Pipeline(photo,m9=self.lookSettings().target=='m9')
         self.canvas.matched=None;self.meter.setText("原片自动测光" if self.autoGain.isChecked() else "手动曝光")
         if reset:self.resetLook()
         else:self.lookChanged()
@@ -579,7 +579,7 @@ class Editor(QMainWindow):
         self.dim.setText(f'{w} × {h}    /    '+('Linear RAW' if photo.template else 'sRGB')+
                          ('   ·   '+origin if origin else ''))
         self.dim.setToolTip(photo.info.get('matrix_detail',''))
-        self.canvas.source=pix(photo.display(limit=2900));self.canvas.after=None
+        self.canvas.source=pix(photo.display(limit=2900,m9=self.pipeline.m9));self.canvas.after=None
         self.canvas.compare=False
         self.canvas.point=None;self.canvas.fit();self.zoom.setText('1.0×')
         self.resetMetadata()
@@ -606,9 +606,10 @@ class Editor(QMainWindow):
         distance=m.get('distance')
         with QSignalBlocker(self.capture):self.capture.setValue(distance if distance and .04<distance<500 else 0.)
         self.setCapture()
-    def analyze(self):
+    def analyze(self,*,retain_focus=False):
         self.busy(True);eq=self.eq.value();photo=self.photo
         flow,look=self.pipeline,self.lookSettings()
+        previous=self.scene if retain_focus else None
         def task(p):
             from concurrent.futures import ThreadPoolExecutor
             from .sharp_scene import predict
@@ -616,16 +617,30 @@ class Editor(QMainWindow):
             # input. Hide that work behind the SHARP read and projection.
             with ThreadPoolExecutor(1) as pool:
                 source=pool.submit(flow.reference,look,lambda _:None)
-                rgb=photo.display(limit=3600)
+                rgb=photo.display(limit=3600,m9=flow.m9)
                 table=predict(rgb,eq,p)
                 p('投影高斯与遮挡层')
-                scene=build(table,rgb,eq)
+                scene=build(table,rgb,eq,anchor=previous.anchor if previous else None)
                 import torch
                 if torch.cuda.is_available():torch.cuda.empty_cache()
                 if not source.done():p('JTL · 原片显影与测光')
                 source.result()
             return scene
-        self.run(task,self.gotScene)
+        def ready(scene):
+            if previous is None:
+                self.gotScene(scene)
+                return
+            # Keep the selected location and manual offset across a change
+            # of exposure basis, even if the network's depth scale changes.
+            point=self.canvas.point
+            offset=self.target-previous.focus_at(*point)
+            self.scene=scene
+            self.registered=None
+            if self.capture.value()<=0:
+                self.original_focus=scene.focus
+                self.target=max(.01,scene.focus_at(*point)+offset)
+            self.busy(False);self.change()
+        self.run(task,ready)
     def gotScene(self,scene):
         self.scene=scene;self.busy(False);self.setCapture()
     def setCapture(self,*args):
@@ -675,6 +690,12 @@ class Editor(QMainWindow):
         self.revision+=1;self.timer.start();self.saveButton.setEnabled(False)
     def refresh(self):
         if self.lock or self.scene is None:return
+        m9=self.lookSettings().target=='m9'
+        if self.pipeline.m9!=m9 and self.photo.baseline_ev:
+            self.pipeline=Pipeline(self.photo,m9=m9)
+            self.canvas.matched=None
+            self.canvas.source=pix(self.photo.display(limit=2900,m9=m9))
+            self.analyze(retain_focus=True);return
         if self.scene.equiv!=self.eq.value():
             self.analyze();return
         rev=self.revision;flow=self.pipeline;scene=self.scene;s=self.settings();look=self.lookSettings()

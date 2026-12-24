@@ -154,10 +154,19 @@ class Photo:
     workspace:object=None
     profile:raw_profile.Profile=None
 
-    def display(self,x=None,limit=0):
+    @property
+    def baseline_ev(self):
+        return float(raw_profile.values(self.profile.tags,50730,0)[0]) if self.profile else 0.
+
+    def display(self,x=None,limit=0,*,m9=False):
         v=self.linear if x is None else x
         if limit:v=resize(v,size(v.shape,limit))
-        return encode(cv2.transform(v,self.matrix) if self.matrix is not None else v)
+        matrix=self.matrix
+        if m9 and self.baseline_ev:
+            tags={k:t for k,t in self.profile.tags.items() if k!=50730}
+            matrix=(raw_profile.working_matrix(tags)[0] if self.profile.display is not None
+                    else raw_profile.fixed_matrix(tags,baseline=False))
+        return encode(cv2.transform(v,matrix) if matrix is not None else v)
 
     def save(self,out,linear,progress=lambda _:None,*,jpeg_quality=DEFAULT_JPEG_QUALITY):
         out=Path(out).absolute()
