@@ -1,4 +1,4 @@
-"""Project SHARP ellipsoids in depth order, with a local visibility split."""
+"""Project SHARP ellipsoids in depth order with consistent visibility sheets."""
 from dataclasses import dataclass
 import math
 import cv2
@@ -29,8 +29,6 @@ def _project(table,w,h,cut,measure):
                     tr=1.-layers[0,j,i,0]
                     if tr<=.5:continue
                 else:
-                    # The edge can cross a projected ellipse. Classify at
-                    # the receiving pixel, not just at the ellipse centre.
                     layer=0 if v[2]>=cut[j,i] else 1
                     tr=1.-layers[layer,j,i,4]
                     if tr<.0001:continue
@@ -53,56 +51,74 @@ def _splat(table,w,h,split):
     return _project(table,w,h,cut,False)
 
 
-def _local_cut(table,w,h,fallback):
-    """Estimate the gap between visible surfaces in inverse metres.
+def _depth_gap(q,valid,prior=None):
+    """Choose one ordering for a whole sheet from local occlusion evidence.
 
-    Opposed samples vote for a separating depth. Penalise variation along
-    each side of the gap so that a sloping surface gets a weak vote.
-    Pool the votes in a normalised pyramid so a cut continues through the
-    interior of the surfaces it separates. Weak or conflicting evidence
-    leaves the split close to the prior from the image histogram.
+    A step votes for the middle half of its depth interval. A ramp, a hole
+    or repeated reversals do not establish a reliable ordering. The most
+    supported interval wins. Averaging spatially varying cuts instead can
+    move a continuous surface to the rear and back within a single pupil.
     """
-    from .plates import extend
-    ray=_project(table,w,h,np.empty((0,0),'f'),True)[0]
-    valid=ray[...,0]>=.5
-    q=np.where(valid,ray[...,1],fallback)
-    # Parallax across the pupil scales with the *difference* in inverse
-    # depth. Log depth would give tiny fluctuations near infinity a vote.
-    # Support is in projection pixels, independent of export magnification.
+    h,w=q.shape
     r=max(1,round(max(w,h)/480))
     d=cv2.medianBlur(q,3)
     reliable=cv2.erode(valid.astype('uint8'),np.ones((2*r+1,)*2,'uint8'))
-    votes=np.zeros((h,w,4),'f')
+    votes=[]
     for axis in (0,1):
         if d.shape[axis]<=4*r:continue
         u=np.moveaxis(d,axis,0)
         ok=np.moveaxis(reliable,axis,0)
         left,right=u[r:-3*r],u[3*r:-r]
-        gap=(right-left)**2
+        delta=right-left
         variation=(left-u[:-4*r])**2+(right-u[4*r:])**2
-        # Two constant sides vs. a ramp. Keep a common split when it
-        # already separates both sides, avoiding a needless layer swap.
-        support=gap/(gap+8*variation+.01**2)
-        weight=gap*support**2*(ok[:-4*r]&ok[4*r:])
-        lo=np.minimum(left,right)
-        hi=np.maximum(left,right)
-        preferred=np.clip(fallback,lo+(hi-lo)/3,hi-(hi-lo)/3)
-        v=np.moveaxis(votes,axis,0)[2*r:-2*r]
-        v[...,0]+=weight*preferred
-        v[...,1]+=weight
-        v[...,2+axis]=weight*np.sign(right-left)
-    # An isolated edge has a consistent near/far ordering across the
-    # neighbourhood. Alternating depths (a fence, rope, etc.) do not.
-    # Back off towards the shared prior when these directions cancel.
-    consensus=cv2.blur(votes[...,1:],(16*r+1,)*2)
-    agreement=abs(consensus[...,1:]).sum(2)/np.maximum(consensus[...,0],1.e-12)
-    votes=votes[...,:2]
-    votes=cv2.GaussianBlur(votes,(0,0),r*1.5)
-    weight=votes[...,1]
-    estimate=votes[...,0]/np.maximum(weight,1.e-12)
-    estimate=fallback+(estimate-fallback)*np.minimum(agreement,1.)**2
-    certainty=weight/(weight+.065**2)
-    return extend(estimate,certainty,prior=fallback)
+        support=delta**2/(delta**2+8*variation+.01**2)
+        reliable_step=(ok[:-4*r]&ok[4*r:]).astype(bool)
+        strength=delta*support**2*reliable_step
+        window=(16*r+1,)*2
+        agreement=abs(cv2.blur(strength,window))/np.maximum(cv2.blur(abs(strength),window),1.e-12)
+        keep=reliable_step&(support>.5)&(agreement>.5)
+        if keep.any():
+            votes.append(np.stack(((left[keep]+right[keep])*.5,abs(delta[keep])*.25,
+                                   abs(strength[keep])*agreement[keep])))
+    if not votes:return None
+    center,radius,weight=np.concatenate(votes,axis=1)
+    minimum=4*r*r
+    gap=_supported_gap(center,radius,weight,minimum,prior)
+    if gap is None or prior is None:return gap
+    # The largest disparity jump can be in front of a much smaller one.
+    # The rear sheet must start behind BOTH. Ignore steps already explained
+    # by the first cut, including their outer quarters.
+    other=abs(center-gap[0])>2*radius
+    if other.sum()>=minimum:
+        second=_supported_gap(center[other],radius[other],weight[other],minimum,prior)
+        if second is not None and second[0]<gap[0]:return second
+    return gap
+
+
+def _supported_gap(center,radius,weight,minimum,prior):
+    # Sweep interval endpoints in inverse metres, without quantizing depth.
+    ends=np.concatenate((center-radius,center+radius))
+    order=ends.argsort()
+    edges=ends[order]
+    scores=np.concatenate((weight,-weight))[order].cumsum(dtype='d')[:-1]
+    scores[edges[1:]<=edges[:-1]]=0
+    best=scores.argmax()
+    cut=float((edges[best]+edges[best+1])*.5)
+    if prior is not None and weight[abs(center-prior)<=radius].sum()>=.9*scores[best]:
+        cut=prior
+    matched=abs(center-cut)<=radius
+    # A lone speck or a short noisy edge does not justify a whole layer.
+    if matched.sum()<minimum:return None
+    # The votes used the central half for ordering. Use the full step
+    # width to reconstruct coverage at mixed pixels.
+    return cut,2.*float(np.average(radius[matched],weights=weight[matched]))
+
+
+def _local_cut(table,w,h,fallback):
+    ray=_project(table,w,h,np.empty((0,0),'f'),True)[0]
+    valid=ray[...,0]>=.5
+    gap=_depth_gap(ray[...,1],valid,fallback)
+    return np.broadcast_to(np.float32(gap[0] if gap else fallback),(h,w))
 
 
 def resize(img,wh):
@@ -120,6 +136,24 @@ class Scene:
     split: float
     anchor: tuple
     equiv: float
+    cloud: np.ndarray | None = None
+
+    def scaled_cloud(self,factor):
+        points=self.cloud.copy()
+        points[:,2]*=factor
+        points[:,10:12]*=factor
+        points[:,12]*=factor**2
+        return points
+
+    def scale_depth(self,factor):
+        """Apply a common inverse-depth scale to the scene and its moments."""
+        if not math.isfinite(factor) or factor<=0:raise ValueError('invalid depth scale')
+        self.layers=self.layers.copy()
+        self.layers[...,3]*=factor
+        self.split*=factor
+        if self.cloud is not None:
+            self.cloud=self.scaled_cloud(factor)
+
     def focus_at(self,x,y,rad=.0045):
         h,w=self.layers.shape[1:3]
         a,b=int(x*w),int(y*h)
@@ -164,5 +198,7 @@ def build(table,rgb,equiv,limit=1920,anchor=None):
     score=(mu[-1]*m-mu*m[-1])**2/(1+m*(m[-1]-m))
     i=np.flatnonzero(score>=score.max()*.997)
     cut=float(np.exp(edges[1+int(np.mean(i))]))
-    layers=_splat(table,w,h,_local_cut(table,w,h,cut))
-    return Scene(layers,cut,anchor or choose_anchor(rgb),equiv)
+    split=_local_cut(table,w,h,cut)
+    layers=_splat(table,w,h,split)
+    cloud=table if table.shape[1]==13 else None
+    return Scene(layers,float(split[0,0]),anchor or choose_anchor(rgb),equiv,cloud)

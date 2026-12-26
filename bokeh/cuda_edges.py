@@ -55,11 +55,11 @@ extern "C" __global__ void joint(const float *alpha, const float *bg,
 
 
 def _check(result):
-    if result:raise RuntimeError('CUDA edge kernel error '+str(result))
+    if result:raise RuntimeError('CUDA kernel error '+str(result))
 
 
-@lru_cache(2)
-def _load(device):
+@lru_cache(4)
+def compile_kernels(device,source,names):
     import torch
     major,minor=torch.cuda.get_device_capability(device)
     if os.name=='nt':
@@ -71,7 +71,7 @@ def _load(device):
         rtc=ct.CDLL(str(next(libs.glob('libnvrtc.so*'),'libnvrtc.so')))
         driver=ct.CDLL('libcuda.so.1')
     prog=ct.c_void_p()
-    _check(rtc.nvrtcCreateProgram(ct.byref(prog),_SOURCE,b'joint.cu',0,None,None))
+    _check(rtc.nvrtcCreateProgram(ct.byref(prog),source,b'bokeh.cu',0,None,None))
     try:
         arch=f'--gpu-architecture=compute_{major}{minor}'.encode()
         opts=(ct.c_char_p*2)(arch,b'--std=c++14')
@@ -86,10 +86,14 @@ def _load(device):
         _check(rtc.nvrtcGetPTX(prog,code))
     finally:
         rtc.nvrtcDestroyProgram(ct.byref(prog))
-    module,fun=ct.c_void_p(),ct.c_void_p()
+    module=ct.c_void_p()
     _check(driver.cuModuleLoadData(ct.byref(module),code))
-    _check(driver.cuModuleGetFunction(ct.byref(fun),module,b'joint'))
-    return driver,fun
+    functions={}
+    for name in names:
+        fun=ct.c_void_p()
+        _check(driver.cuModuleGetFunction(ct.byref(fun),module,name.encode()))
+        functions[name]=fun
+    return driver,functions
 
 
 def integrate(alpha,bg,band,tile,blocks):
@@ -111,7 +115,8 @@ def integrate(alpha,bg,band,tile,blocks):
              _tensor(np.concatenate(pairs)),As,src,dst]
     args=[ct.c_void_p(t.data_ptr()) for t in tensors]+[ct.c_int(v) for v in (len(pixels),w,h,tile)]
     params=(ct.c_void_p*len(args))(*(ct.addressof(x) for x in args))
-    driver,fun=_load(torch.cuda.current_device())
+    driver,functions=compile_kernels(torch.cuda.current_device(),_SOURCE,('joint',))
+    fun=functions['joint']
     stream=ct.c_void_p(torch.cuda.current_stream().cuda_stream)
     _check(driver.cuLaunchKernel(fun,(len(pixels)+127)//128,1,1,128,1,1,0,stream,params,None))
     return As.cpu().numpy(),src.cpu().numpy(),dst.cpu().numpy()

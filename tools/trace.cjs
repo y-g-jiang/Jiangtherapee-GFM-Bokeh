@@ -31,7 +31,7 @@ function profile(key,count,N,cfg) {
   const fields=[];
   for(const t of (count<100?[0,.65,1]:[0,.30,.55,.75,.90,1])){
     let angle=d.fmode==='angle'?Math.min(87,d.fov)*t:Math.atan(radius*t/f)*180/Math.PI;
-    let cloud=[],fraction=1;
+    let cloud=[],stops=[],fraction=1;
     for(let tries=0;tries<10;tries++){
       function ray(u,v,l) {
         const e=O.pupilXY(sys,angle,u,v,l);
@@ -43,6 +43,7 @@ function profile(key,count,N,cfg) {
         return [r.P[0]+z*x,r.P[1]+z*y,x,y];
       }
       cloud=[];
+      stops=[];
       const chief=ray(0,0,wave);
       if(chief){
         for(let i=0;i<count;i++){
@@ -54,14 +55,17 @@ function profile(key,count,N,cfg) {
             const more=ray(u,v,l)||p;
             row.push(more[0]-chief[0],more[1]-chief[1]);
           }
-          if(row.every(Number.isFinite))cloud.push(row.map(x=>+x.toFixed(7)));
+          if(row.every(Number.isFinite)){
+            cloud.push(row.map(x=>+x.toFixed(7)));
+            if(count>=100)stops.push([u,v].map(x=>+x.toFixed(7)));
+          }
         }
       }
       if(cloud.length>=Math.max(3,count*.05) || angle===0)break;
       angle*=.82;fraction*=.82;
     }
     if(cloud.length<3)throw Error('Too few rays at field '+t);
-    fields.push({t,angle,fraction,cloud});
+    fields.push({t,angle,fraction,cloud,stops});
   }
   return {key,f,base,n:Math.abs(sys.fno),radius,config:cfg,physicalStops:!!ap,fields};
 }

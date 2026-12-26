@@ -90,6 +90,32 @@ class Registration:
     spread:float=0.
 
 
+def near_slope(e,settings,wh):
+    """Bound the unbounded near side of the CoC from observed edge widths.
+
+    Fix the measured focal plane and the finite infinity radius. A single
+    positive slope on the near side preserves order and admits a consistent
+    transform of every ellipsoid. Use the least restrictive of five spatial
+    leave-out estimates, with a one-pixel sampling floor. Wide edges can
+    include object texture, so they can veto a reduction but never enlarge it.
+    """
+    if e is None:return 1.
+    f=settings.source_focus
+    pitch=sensor_pitch(np.hypot(*wh),settings.focal,settings.equiv)
+    radius=(e.q-f)*shift(settings.focal,f,f-1.)/(2*settings.fnumber*pitch)
+    live=(radius>1.7)&(e.weight>.04)
+    if live.sum()<48:return 1.
+    groups=(e.x[live]//128+3*(e.y[live]//128))%5
+    if len(np.unique(groups))<3:return 1.
+    ratios=np.maximum(1.,e.radius[live])/radius[live]
+    bound=max(np.median(ratios[groups!=j]) for j in range(5))
+    return float(min(1.,bound/(1.-settings.source_uncertainty())))
+
+
+def map_near(q,focus,slope):
+    return np.minimum(q,focus+(q-focus)*slope)
+
+
 def calibrate(e,settings,wh):
     """Fit a single metric scale using sharp ridges as censored CoC evidence.
     A broad transition need not be optical. Give it little influence. Reject

@@ -33,6 +33,9 @@ class Stats:
     votes:int=0
     agreement:float=0.
     backend:str="CPU"
+    pupil_views:int=0
+    ml_radius_mm:float=0.
+    near_slope:float=1.
 
 
 def _rot(k,theta):
@@ -117,7 +120,7 @@ class Transport:
         return min(.82,max(0.,self.s.vignette*field**2))
 
     def uncertainty(self):
-        return .025+.25*(1-self.s.confidence)
+        return self.s.source_uncertainty()
 
     def source(self,q,field,theta):
         src=self.pair(q)[0]

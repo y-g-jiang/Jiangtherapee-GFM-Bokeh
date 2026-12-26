@@ -23,14 +23,14 @@ def available(wh):
         return False
 
 
-def dispatch(bank,fast,reference,*args):
+def dispatch(bank,fast,reference,*args,**gpu_options):
     if getattr(bank,'gpu',False):
         import torch
         from dataclasses import replace
         stats=replace(bank.stats)
         try:
             with torch.inference_mode():
-                return fast(*args)
+                return fast(*args,**gpu_options)
         except InterruptedError:
             raise
         except Exception:
@@ -76,35 +76,84 @@ def _reflect(n,m,side):
     return torch.minimum(i,2*n-2-i)
 
 
-def inverse(obs,pupil,steps,evidence=None):
+def inverse(obs,pupil,steps,evidence=None,*,support=None,members=None):
+    """Positive Poisson solve, optionally conditioned on a visible surface.
+
+    One exposure, one latent image. For interpolated depth weights w_i,
+    H(x) = sum_i H_i(w_i*x) and H'(r) = sum_i w_i H_i'(r). Splitting the
+    measured counts into independent inverse problems would make a light
+    crossing two bins appear to be two partially obscured, dimmer lights.
+
+    For physical visibility m the forward map is H(m*x)/H(m). Weight
+    counts by m*H(m). The unobserved fraction 1-H'(m) retains the original
+    colour. On one fully covered plane this is the original Poisson solve.
+    """
     import torch
     from torch.fft import rfft2,irfft2
     h,w=obs.shape[-2:]
-    m=pupil.shape[-1]//2
+    pupils=[pupil] if members is None else pupil
+    m=max(p.shape[-1]//2 for p in pupils if p is not None)
     shape=tuple(next_fast_len(n+4*m,real=True) for n in (h,w))
     yi,xi=(_reflect(n,m,d) for n,d in zip((h,w),shape))
     y=obs.index_select(-2,yi).index_select(-1,xi).clamp_min_(0)
-    kernel=pupil/pupil.sum((1,2),keepdims=True,dtype='d')
-    psf=torch.zeros((len(pupil),*shape),device='cuda')
-    psf[:,:2*m+1,:2*m+1]=_tensor(kernel)
+    channels=max(len(p) for p in pupils if p is not None)
+    kernels=np.zeros((len(pupils),channels,2*m+1,2*m+1),'f')
+    for i,p in enumerate(pupils):
+        if p is None:
+            kernels[i,:,m,m]=1.
+        else:
+            r=p.shape[-1]//2
+            kernels[i,:,m-r:m+r+1,m-r:m+r+1]=p/p.sum((1,2),keepdims=True,dtype='d')
+    psf=torch.zeros((len(pupils),channels,*shape),device='cuda')
+    psf[...,:2*m+1,:2*m+1]=_tensor(kernels)
     H=rfft2(psf.roll((-m,-m),(-2,-1)))
+    del psf
     ht=H.conj().resolve_conj()
+    if members is None:
+        def project(x):return irfft2(rfft2(x)*H[0],s=shape)
+        def transpose(x):return irfft2(rfft2(x)*ht[0],s=shape)
+    else:
+        basis=members.index_select(-2,yi).index_select(-1,xi)[:,None]
+        def project(x):return irfft2((rfft2(basis*x)*H).sum(0),s=shape)
+        def transpose(x):return (irfft2(rfft2(x)*ht,s=shape)*basis).sum(0)
+    if support is None:
+        observed=y if members is None else y*project(torch.ones_like(y[:1])).clamp_min_(0.)
+    else:
+        msk=support.index_select(-2,yi).index_select(-1,xi)[None]
+        observed=y*msk*project(msk).clamp_min_(0.)
+        prior=y*(1.-transpose(msk).clamp_(0,1))
+        excluded=msk==0
     x=extra=y
     floor=torch.finfo(y.dtype).eps*y.amax((-2,-1),keepdim=True).clamp_min_(1.)
     for j in range(steps):
-        est=irfft2(rfft2(extra)*H,s=shape)
-        ratio=y/torch.maximum(est,floor)
+        source=extra if support is None else extra*msk
+        est=project(source)
+        ratio=observed/torch.maximum(est,floor)
         prev=x
-        adjoint=irfft2(rfft2(ratio)*ht,s=shape).clamp_min_(0)
+        adjoint=transpose(ratio).clamp_min_(0)
         x=extra*adjoint
+        if support is not None:x.add_(prior).masked_fill_(excluded,0.)
         extra=torch.maximum(torch.add(x,x-prev,alpha=j/(j+3.)),floor)
     crop=np.s_[:,2*m:2*m+h,2*m:2*m+w]
     light=x[crop]
+    # A spatially varying pupil is column stochastic, but its row sums
+    # can fall below one at a depth jump. Normalizing by H(m) preserves
+    # flat surfaces. Restore the corresponding observed photon budget on
+    # the actual tile (excluding the reflected FFT margins) per wavelength.
+    gain=1.
+    if members is not None or support is not None:
+        weight=1. if support is None else support
+        budget=(y[crop]*weight).sum((-2,-1),keepdim=True)
+        recovered=(light*weight).sum((-2,-1),keepdim=True)
+        gain=torch.where(recovered>0,budget/recovered.clamp_min(1.e-20),1.)
+        light=light*gain
     if evidence is None:return light,None
     loss=evidence.index_select(-2,yi).index_select(-1,xi)
-    marked=irfft2(rfft2(ratio*loss)*ht,s=shape).clamp_min_(0)
+    marked=transpose(ratio*loss).clamp_min_(0)
     share=(marked/adjoint.clamp_min(1.e-30)).clamp_(0,1)
-    return light,light*share[crop]
+    if support is None:return light,light*share[crop]
+    attributed=((x-prior)*share+prior*loss).masked_fill_(excluded,0.)
+    return light,attributed[crop]*gain
 
 
 def _integrate(rgb,mass,psf,region,tagged=None,cover=None,identity=False):
@@ -185,6 +234,109 @@ def rear_sheet(rgb,depth,bank,progress,planes,interpolate,clipping=None):
     if not np.isfinite(result).all():raise ArithmeticError('non-finite GPU rear light')
     if clipping is not None:clipping.rear=fraction
     return result
+
+
+def exposure(rgb,depth,bank,progress,planes,evidence,coverage=None):
+    """Dense conditional light and depth at the destination of each PSF.
+
+    Each active depth contributes its source PSF to a joint solve. Premultiply
+    by the *same* soft membership for light, captured loss and projected depth.
+    Only the Gaussian integrator determines how much of that light is visible.
+    """
+    import torch
+    from .lights import tiles
+    image=_rgb(rgb)
+    q=_tensor(depth)
+    opacity=_tensor(coverage) if coverage is not None else None
+    tags=_tensor(evidence) if evidence is not None else None
+    signal=torch.zeros_like(image)
+    mass=torch.zeros_like(q)
+    moment=torch.zeros_like(q)
+    flux_depth=torch.zeros_like(q)
+    flux_square=torch.zeros_like(q)
+    marked=torch.zeros_like(q)
+    # Reuse the same inverse for the directional visibility estimate. No
+    # spatial averaging of the dense optical result enters this estimate.
+    latent=torch.zeros_like(image)
+    norm=torch.zeros_like(q)
+    tagged=torch.zeros_like(q) if tags is not None else None
+    windows=tiles(depth,bank,progress,planes,per_plane=True,coverage=coverage) if planes else ()
+    for sl,region,(a,b,c,d),weight,sources,kernels in windows:
+        obs=image[:,sl[0],sl[1]]
+        blend=_tensor(weight)
+        loss=tags[sl] if tags is not None and evidence[sl].any() else None
+        membership=torch.stack([_mask(q[sl],z,bounds) for z,bounds,_,_ in kernels])
+        support=opacity[sl] if opacity is not None else None
+        measured=None if loss is None else loss*obs
+        light,flagged=obs,measured
+        if any(p is not None for p in sources.values()):
+            pupils=list(sources.values())
+            mixed=len(pupils)>1
+            light,flagged=inverse(obs,pupils if mixed else pupils[0],12 if bank.preview else 20,loss,
+                                  support=support,members=membership if mixed else None)
+        latent[:,a:b,c:d].addcmul_(light[:,region[0],region[1]],blend)
+        norm[a:b,c:d]+=blend
+        if flagged is not None:tagged[a:b,c:d].addcmul_(flagged[:,region[0],region[1]].sum(0),blend)
+        for mask,(z,bounds,goal,forward) in zip(membership,kernels):
+            weight_plane=mask if support is None else mask*support
+            color,g,lost,_=_integrate(light if forward else obs,weight_plane,goal,region,
+                                       flagged if forward else measured)
+            signal[:,a:b,c:d].addcmul_(color,blend)
+            mass[a:b,c:d].addcmul_(g,blend)
+            moment[a:b,c:d].addcmul_(g,blend,value=z)
+            power=color.sum(0)*blend
+            flux_depth[a:b,c:d].add_(power,alpha=z)
+            flux_square[a:b,c:d].add_(power,alpha=z*z)
+            if lost is not None:marked[a:b,c:d].addcmul_(lost,blend)
+    plate=torch.empty((*depth.shape,4),device='cuda',dtype=torch.float32)
+    total=signal.sum(0).clamp_min_(1.e-20)
+    plate[...,3]=(marked/total).clamp_(0,1)
+    # A dark occluder can own most of the projected area and almost none
+    # of the flux. The two expectations must use different measures.
+    slope=bank.pair(1.)[1]-bank.pair(0.)[1]
+    mean=flux_depth/total
+    variance=(flux_square/total-mean.square()).clamp_min_(0.)
+    emitter=torch.stack([mean/bank.stats.scale,1./(1.+variance*slope*slope),
+                         mass/norm.clamp_min(1.e-8),q/bank.stats.scale],-1)
+    # No evidence is distinct from a measured black surface. A negative
+    # depth sentinel excludes unsupported samples from the dense estimator.
+    valid=mass>1.e-5
+    mass.clamp_min_(1.e-5)
+    plate[...,:3]=torch.where(valid,signal/mass,image).permute(1,2,0)
+    moment.div_(mass*bank.stats.scale).masked_fill_(~valid,-1.)
+    # A pupil cell of a disc with radius R and N samples has per-axis
+    # variance R²/(4N). Filter only the low-sample directional estimate,
+    # accounting for the 1/6 px² of linear interpolation at lookup.
+    radiance=torch.where(norm>0,latent/norm.clamp_min(1.e-8),image)
+    if tags is not None:
+        tags=(tagged/latent.sum(0).clamp_min(1.e-20)).clamp_(0,1)
+    photo=_angular_photo(radiance,tags,q,opacity,bank)
+    return plate,moment,photo,emitter
+
+
+def _angular_photo(light,tags,q,opacity,bank):
+    import torch
+    from torch.nn.functional import avg_pool2d,interpolate
+    radius0=bank.pair(0.)[1]
+    radius=(q*(bank.pair(1.)[1]-radius0)+radius0).clamp_(-bank.limit,bank.limit)
+    variance=(radius.square()/(4*(32 if bank.preview else 192))-1./6.).clamp_min_(0.)
+    alpha=torch.ones_like(q) if opacity is None else opacity
+    lost=torch.zeros_like(q) if tags is None else tags*light.sum(0)
+    level=torch.cat([light,lost[None],torch.ones_like(q)[None]])*alpha
+    result=level.clone()
+    # The box and its bilinear reconstruction have combined variance
+    # (stride²-1)/4. Interpolate between adjacent scales in variance.
+    stride=1
+    max_variance=float(variance.max())
+    while (stride*stride-1)/4<max_variance and min(level.shape[-2:])>1:
+        amount=((variance-(stride*stride-1)/4)/(.75*stride*stride)).clamp_(0,1)
+        level=avg_pool2d(level,2,2,ceil_mode=True,count_include_pad=False)
+        stride*=2
+        full=interpolate(level[None],scale_factor=stride,mode='bilinear',align_corners=False)[0]
+        result.lerp_(full[:,:q.shape[0],:q.shape[1]],amount)
+    result[3].div_(result[:3].sum(0).clamp_min_(1.e-20)).clamp_(0,1)
+    result[:3]=torch.where(result[4]>1.e-6,result[:3]/result[4].clamp_min(1.e-6),light)
+    return result[:4].permute(1,2,0).contiguous()
 
 
 def sheet(rgb,alpha,q,bank,nodes,progress,layer,clipping=None):
@@ -290,7 +442,7 @@ def _extend(v,mask,sigma=0.):
     return result
 
 
-def matte(rgb,alpha,hidden,valid,camera=False):
+def matte(rgb,alpha,hidden,valid,camera=False,*,spatial=False,display_matrix=None):
     """Same moving least squares and multiscale donor fit as plates.matte."""
     import torch
     from torch.nn.functional import max_pool2d
@@ -304,11 +456,29 @@ def matte(rgb,alpha,hidden,valid,camera=False):
     bg=_extend(image,rear)
     if hidden is not None:
         colour=_rgb(hidden)
+        measured=colour
+        if spatial and camera:
+            transform=_tensor(np.linalg.inv(display_matrix))
+            measured=(transform@colour.flatten(1)).reshape_as(colour).clamp_min_(0)
         if camera:colour=colour.mean(0,keepdim=True)
         pred=colour*_extend((image+.003)/(colour+.003),rear,1.8)
         correction=torch.clamp(pred-bg,-.65*bg,.65*bg+.003)
-        bg.add_(correction*_ramp(_tensor(valid),.45,.95)*(1-rear))
+        reliable=_ramp(_tensor(valid),.45,.95)
+        bg.add_(correction*reliable*(1-rear))
         del colour,pred,correction
+        if spatial:
+            # Extrapolating a light into a dark occluder duplicates photons.
+            # Check the cloud against the visible part of the same surface,
+            # then use its own hidden colour in proportion to explained energy.
+            mask=rear*reliable
+            if mask.any():
+                error=(measured-image).square().mean(0)
+                energy=(measured.square()+image.square()).mean(0)
+                residual,power=_extend(torch.stack([error,energy]),mask,1.8)
+                confidence=(1.-residual/power.clamp_min(.0001)).clamp_(0,1)
+                bg.lerp_(measured,(1.-rear)*confidence*reliable)
+                del mask,error,energy,residual,power,confidence
+        del measured,reliable
     del rear
     fore=_extend(image,core,1.)
     slope=fore-bg

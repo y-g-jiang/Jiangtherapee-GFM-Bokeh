@@ -277,6 +277,24 @@ class Editor(QMainWindow):
         column=s
         column.addWidget(self.optical)
         s=layout(self.optical,gap=10)
+        self.renderer=QComboBox()
+        self.renderer.setAccessibleName('光圈成像方式')
+        self.renderer.addItem('JGB   ·   三维高斯光瞳积分','spatial')
+        self.renderer.addItem('ML-Bokeh   ·   圆瞳','ml')
+        self.renderer.addItem('JGB   ·   分层渲染','layers')
+        s.addWidget(self.renderer)
+        self.pupilRadius=spin(0.,500.,0.,.5,5)
+        self.pupilRadius.setSpecialValueText('匹配目标镜头离焦量')
+        self.pupilRadius.setPrefix('圆瞳半径  ')
+        self.pupilRadius.setSuffix(' mm')
+        self.pupilRadius.setToolTip('使用高斯原色与圆形光瞳。填 0 时匹配下方镜头的离焦量。选择关闭 JTL 可以查看光学结果。')
+        self.pupilRadius.hide()
+        s.addWidget(self.pupilRadius)
+        self.samples=spin(1,4096,512,64,0)
+        self.samples.setPrefix('圆瞳采样  ')
+        self.samples.setSuffix(' 视点')
+        self.samples.hide()
+        s.addWidget(self.samples)
         row(s,label('目标镜头','heading'),None,label(str(len(catalog()))+' 处方','tag'))
         self.lens=self.lensPicker()
         s.addWidget(self.lens)
@@ -363,6 +381,10 @@ class Editor(QMainWindow):
         row(more,label('拍摄距离   m'),None,self.capture)
         _,self.cutSlider,self.cut=percent_row(more,'边角瞳孔截切',27,85)
         row(more,label('输入可信度'),None,self.quality)
+        self.edgeLimit=QCheckBox('用原片边缘约束离焦量')
+        self.edgeLimit.setChecked(True)
+        self.edgeLimit.setToolTip('手机输入中，多处实测边缘比预计光斑更窄时，限制过大的离焦量。关闭后保留原估计。')
+        more.addWidget(self.edgeLimit)
         s.addWidget(self.extra);self.extra.hide()
         self.warning=label('','sub');self.warning.setWordWrap(True);s.addWidget(self.warning)
         s.addStretch()
@@ -378,9 +400,13 @@ class Editor(QMainWindow):
         self.eq.valueChanged.connect(self.change)
         for v in (self.fl,self.ap,self.cut):v.valueChanged.connect(self.change)
         self.quality.currentIndexChanged.connect(self.change)
+        self.edgeLimit.toggled.connect(self.change)
         self.capture.valueChanged.connect(self.setCapture)
         self.inputLens.currentIndexChanged.connect(self.change)
         self.route.currentIndexChanged.connect(self.switchRoute)
+        self.renderer.currentIndexChanged.connect(self.changeRenderer)
+        self.pupilRadius.valueChanged.connect(self.changeRenderer)
+        self.samples.valueChanged.connect(self.change)
         for seq,fn in [('Ctrl+O',self.choose),('Ctrl+S',self.export),('[',lambda:self.nudge(1)),(']',lambda:self.nudge(-1))]:
             QShortcut(QKeySequence(seq),self,activated=fn)
         self.controls(False)
@@ -618,7 +644,7 @@ class Editor(QMainWindow):
             with ThreadPoolExecutor(1) as pool:
                 source=pool.submit(flow.reference,look,lambda _:None)
                 rgb=photo.display(limit=3600,m9=flow.m9)
-                table=predict(rgb,eq,p)
+                table=predict(rgb,eq,p,spatial=True)
                 p('投影高斯与遮挡层')
                 scene=build(table,rgb,eq,anchor=previous.anchor if previous else None)
                 import torch
@@ -654,7 +680,7 @@ class Editor(QMainWindow):
         if self.lock or self.scene is None:return
         self.canvas.point=(x,y)
         self.target=self.scene.focus_at(x,y)
-        if self.registered is not None and self.capture.value()>0:
+        if self.registered is not None:
             a,b,alpha=self.registered
             i=min(a.shape[1]-1,max(0,int(a.shape[1]*x)))
             j=min(a.shape[0]-1,max(0,int(a.shape[0]*y)))
@@ -678,10 +704,23 @@ class Editor(QMainWindow):
             self.target=self.scene.focus_at(*self.canvas.point)
         self.registered=None
         self.original_focus=self.target;self.scene.anchor=self.canvas.point;self.change()
+    def changeRenderer(self):
+        reference=self.renderer.currentData()=='ml'
+        self.pupilRadius.setVisible(reference)
+        self.samples.setVisible(reference)
+        self.edgeLimit.setEnabled(not reference)
+        for widget in (self.lens,self.cfg,self.slider,self.fn):
+            widget.setEnabled(not reference or self.pupilRadius.value()==0.)
+        self.change()
     def settings(self):
+        mode=self.renderer.currentData()
         return Settings(self.lens.currentData(),self.fn.value(),self.cfg.currentIndex(),
             self.fl.value(),self.eq.value(),self.ap.value(),self.original_focus,self.target,
-            [.40,.75,.96][self.quality.currentIndex()],self.cut.value()/100,self.inputLens.currentData() or '',register=self.capture.value()>0 and not self.inputLens.currentData())
+            [.40,.75,.96][self.quality.currentIndex()],self.cut.value()/100,self.inputLens.currentData() or '',
+            local=self.edgeLimit.isChecked(),register=self.capture.value()>0 and not self.inputLens.currentData(),
+            spatial=mode!='layers',
+            ml_radius_mm=self.pupilRadius.value() if mode=='ml' else None,
+            ml_samples=int(self.samples.value()) if mode=='ml' else 512)
     def change(self,*args):
         if self.lock or self.scene is None:return
         self.distance.setText(f'≈ {1/self.target:.3f} m')
@@ -712,11 +751,16 @@ class Editor(QMainWindow):
             self.canvas.after=pix(x);self.canvas.update()
             self.saveButton.setEnabled(True)
             prefix='原光学设置保持不变' if not stats.measured_n else f'预览就绪    ·    {stats.backend}    ·    有效 ƒ/{stats.measured_n:.2f}'
+            if stats.ml_radius_mm:
+                prefix=f'ML-Bokeh · {stats.pupil_views} 视点 · 圆瞳半径 {stats.ml_radius_mm:.3f} mm'
             self.status.setText(prefix+'    ·    '+jtl.MODES[look.target]+'    ·    空格看原片')
             alerts=[]
+            if s.spatial and stats.measured_n and not stats.pupil_views:
+                alerts.append('三维积分不可用，预览采用分层渲染。')
             if stats.extrapolated:alerts.append('近摄距离超出处方记录，采用外推。')
-            if s.lens==DEFAULT_LENS and s.config==0 and not stats.finite and stats.measured_n:alerts.append('超出 35 AA 对焦表，采用通用模型。')
+            if not stats.ml_radius_mm and s.lens==DEFAULT_LENS and s.config==0 and not stats.finite and stats.measured_n:alerts.append('超出 35 AA 对焦表，采用通用模型。')
             if stats.votes:alerts.append(f'边缘采样 {stats.votes} 处，逆深度倍率 {stats.scale:.2f}。')
+            if stats.near_slope<1.:alerts.append(f'按实测边缘约束近景离焦，倍率 {stats.near_slope:.2f}。')
             if stats.narrowed:alerts.append('外场缺少有效光线，采用较小的入射角。')
             if stats.inverse_limited:alerts.append('部分原有模糊较强，移焦恢复受限。')
             if stats.capped:alerts.append('极大离焦半径已达到计算上限。')
@@ -779,6 +823,11 @@ class Editor(QMainWindow):
         def done(out):
             self.busy(False)
             mode='线性 DNG · 未显影' if out.suffix.lower()=='.dng' else jtl.MODES[look.target]
+            if self.large is None and flow.export_stats.measured_n:
+                stats=flow.export_stats
+                if stats.ml_radius_mm:mode+=f' · ML-Bokeh 圆瞳 {stats.pupil_views} 视点'
+                elif not stats.pupil_views:mode+=' · 分层渲染 · '+stats.backend
+                else:mode+=' · '+stats.backend
             self.status.setText('已保存    '+mode+'    ·    '+out.name);self.status.setToolTip(str(out))
         self.run(task,done)
 

@@ -1,4 +1,4 @@
-"""A single nonnegative inverse on the rear sheet, with no emitter labels."""
+"""Nonnegative optical inversion and shared field-dependent pupil tiles."""
 import numpy as np
 from scipy.fft import rfft2, irfft2, next_fast_len
 
@@ -43,7 +43,14 @@ def _taper(a,b,start,end,blend):
     return np.clip(np.minimum(i-start,end-i)/blend+1,0,1)
 
 
-def tiles(depth, bank, progress, planes):
+def source_psf(bank,q,field,theta):
+    src,dst=map(abs,bank.pair(q))
+    if src<=.28 or dst<=src:return None
+    family=bank.source(q,field,theta)
+    return (family[:1] if bank.src is None else family).mean(1)
+
+
+def tiles(depth, bank, progress, planes, *, per_plane=False, coverage=None):
     """Share the exact tile bounds, halos and optical kernels across backends."""
     h,w = depth.shape
     step = 320 if not bank.preview else 128
@@ -55,16 +62,13 @@ def tiles(depth, bank, progress, planes):
             a,b = max(0,y-blend), min(h,y1+blend)
             c,d = max(0,x-blend), min(w,x1+blend)
             f,theta = bank.coords(.5*(x+x1-1),.5*(y+y1-1))
-            q = float(np.median(depth[y:y1:3,x:x1:3]))
-            src,dst = map(abs,bank.pair(q))
-            psf = None
-            if src > .28 and dst > src:
-                family = bank.source(q,f,theta)
-                psf = (family[:1] if bank.src is None else family).mean(1)
-            # Keep the continuous disparity weights through the target
-            # integration. The spatial tile determines field, not object depth.
+            # The spatial tile determines field, not object depth.
             halo = min(bank.limit*2, int(2*max(abs(bank.pair(z)[1]) for z,_ in planes))+8)
-            support = depth[max(0,a-halo):b+halo,max(0,c-halo):d+halo]
+            window=np.s_[max(0,a-halo):b+halo,max(0,c-halo):d+halo]
+            support = depth[window]
+            if coverage is not None:
+                support=support[coverage[window]>1.e-6]
+                if not support.size:continue
             near,far = support.max(),support.min()
             kernels = []
             for z,bounds in planes:
@@ -79,7 +83,14 @@ def tiles(depth, bank, progress, planes):
                 else:
                     kernel = bank.fitted(z,f,theta)
                 kernels.append((z,bounds,kernel,forward))
-            r = max(len(g[0])//2 for _,_,g,_ in kernels) + (0 if psf is None else psf.shape[-1])
+            if not kernels:continue
+            if per_plane:
+                psf={z:source_psf(bank,z,f,theta) for z,_,_,_ in kernels}
+                padding=max((p.shape[-1] for p in psf.values() if p is not None),default=0)
+            else:
+                psf=source_psf(bank,float(np.median(depth[y:y1:3,x:x1:3])),f,theta)
+                padding=0 if psf is None else psf.shape[-1]
+            r = max(len(g[0])//2 for _,_,g,_ in kernels) + padding
             i,k = max(0,a-r),max(0,c-r)
             sl = np.s_[i:min(h,b+r),k:min(w,d+r)]
             weight = _taper(a,b,y,y1,blend)[:,None]*_taper(c,d,x,x1,blend)[None,:]

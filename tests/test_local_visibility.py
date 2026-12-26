@@ -5,9 +5,12 @@ import unittest
 import cv2
 import numpy as np
 
+from bokeh.clipping import Clipping
+from bokeh.matching import phone
 from bokeh.plates import matte, separate
-from bokeh.render import _planes, _weight
-from bokeh.scene import _local_cut, _splat
+from bokeh.render import _foreground, _planes, _weight
+from bokeh.scene import _depth_gap, _local_cut, _splat
+from bokeh.visibility import blur
 
 
 def cloud(q,opacity=.998):
@@ -70,6 +73,55 @@ class Surfaces(unittest.TestCase):
                              pair=lambda z:(0.,40*(.5-z)))
         self.assertEqual(_planes(q,np.zeros_like(q),bank),[])
         self.assertEqual(_planes(q,np.ones_like(q),bank),[(float(q[0,0]),None)])
+
+    def test_middle_surface_does_not_switch_sheets_next_to_an_occluder(self):
+        q=np.full((65,193),.28,'f')
+        q[:,45:]=.70
+        for nearest in (.83,1.8):
+            q[:,116:]=nearest
+            pts=cloud(q)
+            cut=_local_cut(pts,193,65,.48)
+            front,rear=_splat(pts,193,65,cut)
+            self.assertTrue((front[:,46:,4]>.99).all())
+            self.assertFalse(rear[:,46:,4].any())
+            gap,_=_depth_gap(q,q>.48)
+            self.assertTrue(.70<gap<nearest)
+
+    def test_front_disc_reveals_middle_surface_and_preserves_its_clipping(self):
+        # An in-focus opaque middle plane covers a distant wall. At the
+        # internal silhouette only the front object's pupil can change RGB.
+        y,x=np.indices((73,129))
+        mask=(x>48+y//3).astype('f')
+        q=.7+.15*mask
+        alpha=np.ones_like(mask)
+        rgb=np.repeat((.03+.51*mask)[...,None],3,axis=2)
+        disc=phone(6.,0.,0.,count=8192)
+        identity=np.zeros_like(disc)
+        identity[len(disc)//2,len(disc)//2]=1.
+        bank=SimpleNamespace(preview=True,limit=16,s=SimpleNamespace(focus=.7),
+                             coords=lambda x,y:(0.,0.),pair=lambda z:(0.,40*(.7-z)),
+                             fitted=lambda z,f,t:np.stack([disc if z>.8 else identity]*3))
+        loss=Clipping(None,near=1.-mask)
+        gap=_depth_gap(q,alpha>.5)
+        lit,opacity=_foreground(rgb,alpha,q,gap,bank,lambda _:None,loss)
+        expected=blur(mask,disc)
+        np.testing.assert_allclose(opacity,1.,atol=2.e-5)
+        np.testing.assert_allclose(lit[...,0],.03+.51*expected,atol=2.e-5)
+        np.testing.assert_allclose(lit[...,0]*loss.near,.03*(1.-expected),atol=2.e-5)
+
+        # A tiny projected transmittance is not a hole in the sheet behind
+        # the occluder. Changing the distant wall must have negligible effect.
+        alpha.fill(.99998)
+        lit,opacity=_foreground(rgb,alpha,q,gap,bank,lambda _:None,None)
+        np.testing.assert_allclose(opacity,1.,atol=5.e-5)
+        np.testing.assert_allclose(lit[...,0],.03+.51*expected,atol=5.e-5)
+
+        # At zero blur, extrapolation cannot add light to observed pixels.
+        bank.fitted=lambda z,f,t:np.stack([identity]*3)
+        alpha.fill(.83)
+        lit,opacity=_foreground(rgb,alpha,q,gap,bank,lambda _:None,None)
+        np.testing.assert_allclose(opacity[...,0],alpha,atol=2.e-5)
+        np.testing.assert_allclose(lit,rgb*alpha[...,None],atol=2.e-5)
 
     def test_blur_samples_cover_rare_background_without_sharp_image(self):
         # Quantiles alone can skip nearly all of the middle of a lawn.

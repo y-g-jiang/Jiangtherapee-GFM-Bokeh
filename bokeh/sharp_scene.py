@@ -136,7 +136,38 @@ def _load(report):
         torch.backends.cuda.matmul.allow_tf32 = True
     return net, device
 
-def predict(srgb, focal35, progress=lambda _:None):
+def project(g, frame=(.5,.5), *, spatial=True):
+    """Express a 3D Gaussian in (image fraction u,v, inverse metres q).
+
+    frame = (fx/width, fy/height) for metric camera coordinates, or (.5,.5)
+    for SHARP's NDC. The full Jacobian is invertible at positive depth.
+    The last three entries are cov(u,q), cov(v,q), var(q). They are needed
+    even when the centre of the ellipsoid lies exactly on the focal plane.
+    """
+    import torch
+    from sharp.utils.linalg import rotation_matrices_from_quaternions
+    v = g.mean_vectors[0]
+    z = v[:,2].clamp(min=.01)
+    uv = v[:,:2]/z[:,None]
+    R = rotation_matrices_from_quaternions(g.quaternions[0])
+    focal = v.new_tensor(frame)
+    axes = R*g.singular_values[0,:,None,:]/z[:,None,None]
+    tangent = (axes[:,:2,:]-uv[:,:,None]*axes[:,2:,:])*focal[:,None]
+    if spatial:
+        tangent = torch.cat((tangent,-axes[:,2:,:]/z[:,None,None]),dim=1)
+    cov = tangent @ tangent.transpose(1,2)
+    columns = [uv*focal+.5,1/z[:,None],g.colors[0],g.opacities[0].reshape(-1,1),
+               cov[:,0,:2],cov[:,1,1:2]]
+    if spatial:columns.append(cov[:,:,2])
+    p = torch.cat(columns,dim=1).float().cpu().numpy()
+    good = np.isfinite(p).all(axis=1) & (p[:,6]>1/255) & (p[:,2]>0)
+    if spatial:good &= v[:,2].detach().cpu().numpy()>.01
+    p = p[good]
+    if not len(p):raise ValueError("SHARP 没有返回可见结构")
+    return np.ascontiguousarray(p[np.argsort(-p[:,2],kind="stable")])
+
+
+def predict(srgb, focal35, progress=lambda _:None, *, spatial=False):
     import torch
     from torch.nn.functional import interpolate
     net, device = model(progress)
@@ -147,22 +178,7 @@ def predict(srgb, focal35, progress=lambda _:None):
         x = torch.as_tensor(np.ascontiguousarray(srgb), device=device).float()
         x = interpolate(x.permute(2,0,1)[None]/255, size=(1536,1536),mode="bilinear",align_corners=True)
         f = torch.tensor([scale],dtype=torch.float32,device=device)
-        g = net(x, f)
-        from sharp.utils.linalg import rotation_matrices_from_quaternions
-        v = g.mean_vectors[0]
-        z = v[:,2].clamp(min=.01)
-        uv = v[:,:2]/z[:,None]
-        R = rotation_matrices_from_quaternions(g.quaternions[0])
-        # Project covariance via J=(I | -uv)/z, stored in normalized frame coordinates.
-        JRS = (R[:,:2,:]-uv[:,:,None]*R[:,2:,:])*g.singular_values[0,:,None,:]/(2*z[:,None,None])
-        cov = JRS @ JRS.transpose(1,2)
-        p = torch.cat(((uv+1)/2,1/z[:,None],g.colors[0],
-                       g.opacities[0].reshape(-1,1),cov[:,0,:],cov[:,1,1:]),dim=1)
-        p = p.float().cpu().numpy()
-    good = np.isfinite(p).all(axis=1) & (p[:,6]>1/255) & (p[:,2]>0)
-    p = p[good]
-    if not len(p):raise ValueError("SHARP 没有返回可见结构")
-    return np.ascontiguousarray(p[np.argsort(-p[:,2],kind="stable")])
+        return project(net(x, f),spatial=spatial)
 
 if __name__=="__main__":
     import cv2

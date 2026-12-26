@@ -100,17 +100,24 @@ class Pipeline:
         if edge in self._frames:return self._frames[edge]
         data=[]
         def track(image,alpha,a,b,bank):
-            if settings.register and edge:data.append((a,b,alpha))
+            data.clear()  # A failed spatial render can restart in layer mode.
+            if edge and (settings.register or bank.stats.near_slope!=1.):data.append((a,b,alpha))
             return a,b
         camera=self.source.template is not None
         cells=scaled(self.studio.evidence,size(self.source.linear.shape,edge or max(self.source.linear.shape)))
         clipping=Clipping(cells) if cells is not None and cells.any() else None
         result,stats=render(self.source.linear,scene,settings,edge,progress,camera,
-                            correction=track,recovered=self.original(progress),unbounded=True,clipping=clipping,cache=self._plates if edge else None)
+                            correction=track,recovered=self.original(progress),unbounded=True,clipping=clipping,
+                            display_matrix=self.source.display_matrix(self.m9) if camera and (settings.spatial or settings.ml_radius_mm is not None) and getattr(scene,'cloud',None) is not None else None,
+                            cache=self._plates if edge else None)
         # The optical identity shortcut returns unprocessed sensor values.
         # Development still needs the same single source recovery as the meter.
         if camera and not stats.measured_n:
             result=resize(self.original(progress),size(result.shape,max(result.shape)))
+        if edge and stats.ml_radius_mm and stats.scale!=1.:
+            near,far=scene.layers
+            def depth(layer):return layer[...,3]*stats.scale/np.maximum(layer[...,4],1.e-6)
+            data.append((depth(near),depth(far),near[...,4]))
         if edge:
             for old in list(self._frames):
                 if old:del self._frames[old]
@@ -137,7 +144,7 @@ class Pipeline:
         if cancelled():return None
         details=''
         if look.target=='off':
-            view=self.source.display(self.bounded(frame,960))
+            view=self.source.display(self.bounded(frame,960),truncate=bool(frame.stats.ml_radius_mm))
         else:
             try:
                 out,ev,wb,backend=self.studio.develop(frame.light,self.original(progress),look,progress,
@@ -176,6 +183,10 @@ class Pipeline:
             before=self._before[1]
         return before
 
+    @property
+    def export_stats(self):
+        return self._frames[0].stats
+
     def save(self,path,scene,settings,look,progress,*,jpeg_quality=DEFAULT_JPEG_QUALITY):
         p=Path(path).absolute()
         if p.resolve()==self.source.path.resolve():
@@ -184,7 +195,8 @@ class Pipeline:
         if dng and not self.source.template:raise ValueError('只有 RAW 可以导出 DNG。')
         frame=self.optics(scene,settings,0,progress)
         if dng or look.target=='off':
-            return self.source.save(p,self.bounded(frame,0),progress,jpeg_quality=jpeg_quality)
+            return self.source.save(p,self.bounded(frame,0),progress,jpeg_quality=jpeg_quality,
+                                    truncate=bool(frame.stats.ml_radius_mm))
         if self._export is not None and self._export[0]==look:
             codes=self._export[1]
         else:

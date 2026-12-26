@@ -28,6 +28,7 @@ def trace(key=DEFAULT_LENS,n=0.,samples=1536,config=0):
     obj=json.loads(r.stdout)
     for field in obj['fields']:
         field['cloud']=np.asarray(field['cloud'],np.float32)
+        field['stops']=np.asarray(field['stops'],np.float32)
     return obj
 
 @dataclass(frozen=True)
@@ -46,6 +47,12 @@ class Settings:
     strength: float=1.
     local: bool=True
     register: bool=False    # use only with an independent capture distance
+    spatial: bool=True      # integrate the full SHARP cloud where available
+    ml_radius_mm: float | None=None  # 0 matches the selected lens's defocus slope
+    ml_samples: int=512
+
+    def source_uncertainty(self):
+        return .025+.25*(1.-self.confidence)
 
 def sensor_pitch(diagonal_px,f,equiv):
     return f*math.hypot(36,24)/(equiv*diagonal_px)

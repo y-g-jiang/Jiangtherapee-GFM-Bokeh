@@ -26,9 +26,10 @@ def save_jpeg(path,rgb,profile,quality=DEFAULT_JPEG_QUALITY):
         raise ValueError('JPEG 质量应为 1 到 100 之间的整数。')
     Image.fromarray(rgb).save(path,'JPEG',quality=quality,subsampling=0,icc_profile=profile)
 
-def encode(x):
+def encode(x,*,truncate=False):
     x=np.clip(x,0,1)
-    return np.rint(np.where(x<.0031308,x*12.92,1.055*x**(1/2.4)-.055)*255).astype('uint8')
+    codes=np.where(x<.0031308,x*12.92,1.055*x**(1/2.4)-.055)*255
+    return (codes if truncate else np.rint(codes)).astype('uint8')
 
 def decode(rgb):
     x=rgb.astype('f')/255
@@ -158,17 +159,21 @@ class Photo:
     def baseline_ev(self):
         return float(raw_profile.values(self.profile.tags,50730,0)[0]) if self.profile else 0.
 
-    def display(self,x=None,limit=0,*,m9=False):
-        v=self.linear if x is None else x
-        if limit:v=resize(v,size(v.shape,limit))
+    def display_matrix(self,m9=False):
         matrix=self.matrix
         if m9 and self.baseline_ev:
             tags={k:t for k,t in self.profile.tags.items() if k!=50730}
             matrix=(raw_profile.working_matrix(tags)[0] if self.profile.display is not None
                     else raw_profile.fixed_matrix(tags,baseline=False))
-        return encode(cv2.transform(v,matrix) if matrix is not None else v)
+        return matrix
 
-    def save(self,out,linear,progress=lambda _:None,*,jpeg_quality=DEFAULT_JPEG_QUALITY):
+    def display(self,x=None,limit=0,*,m9=False,truncate=False):
+        v=self.linear if x is None else x
+        if limit:v=resize(v,size(v.shape,limit))
+        matrix=self.display_matrix(m9)
+        return encode(cv2.transform(v,matrix) if matrix is not None else v,truncate=truncate)
+
+    def save(self,out,linear,progress=lambda _:None,*,jpeg_quality=DEFAULT_JPEG_QUALITY,truncate=False):
         out=Path(out).absolute()
         if out.resolve()==self.path.resolve():raise ValueError('请另存为新文件，原片受保护。')
         if out.suffix.lower()=='.dng':
@@ -178,7 +183,7 @@ class Photo:
         tmp=out.with_name('.'+uuid.uuid4().hex+out.suffix)
         try:
             profile=ImageCms.ImageCmsProfile(ImageCms.createProfile('sRGB')).tobytes()
-            rgb=self.display(linear)
+            rgb=self.display(linear,truncate=truncate)
             if out.suffix.lower()=='.png':
                 Image.fromarray(rgb).save(tmp,'PNG',icc_profile=profile)
             else:

@@ -57,7 +57,7 @@ def prepare(source, folder):
     captured = []
     handle = net.register_forward_hook(lambda model, args, result: captured.append(result))
     try:
-        table = sharp_scene.predict(image, EQUIV)
+        table = sharp_scene.predict(image, EQUIV, spatial=True)
     finally:
         handle.remove()
     scene = build(table, image, EQUIV, anchor=tuple(config['anchor']))
@@ -67,8 +67,7 @@ def prepare(source, folder):
         raise ValueError('Invalid anchor distance')
     # Same global metric scale on XYZ and ellipsoid axes. Scaling neither
     # changes their centre projections nor their screen-space covariance.
-    scene.layers[..., 3] /= scale
-    scene.split /= scale
+    scene.scale_depth(1./scale)
     with torch.inference_mode():
         from sharp.utils.gaussians import unproject_gaussians
         intr = torch.eye(4, device=device)
